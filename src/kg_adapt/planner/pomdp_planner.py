@@ -74,12 +74,17 @@ class BeliefState:
             return BeliefState(particles=dict(self.particles))
 
         pp = self.to_pp_belief()
+        # Normalise observation to a hashable string for POMDPPlanners
+        if isinstance(observation, dict):
+            obs_str = observation.get("obs", "none")
+        else:
+            obs_str = str(observation)
         # Sample a representative state and add it with observation weight
         try:
             sampled_state = pp.sample()
             pp.inplace_update(
-                action=action,
-                observation=observation,
+                action=str(action),
+                observation=obs_str,
                 pomdp=pomdp,
                 state=sampled_state,
             )
