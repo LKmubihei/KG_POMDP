@@ -1,3 +1,3 @@
-"""Certainty Tagger subpackage for KG-ADAPT."""
+from kg_adapt.tagger.human_schema import HumanSchema
 
-__all__: list[str] = []
+__all__ = ["HumanSchema"]

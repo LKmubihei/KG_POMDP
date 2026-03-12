@@ -1,3 +1,3 @@
-"""Knowledge Graph subpackage for KG-ADAPT."""
+from kg_adapt.kg.graph import KGNode, KGEdge, KnowledgeGraph
 
-__all__: list[str] = []
+__all__ = ["KGNode", "KGEdge", "KnowledgeGraph"]

@@ -1,7 +1,7 @@
 deterministic_candidates:
-  - on
-  - in
-  - open
-  - closed
-  - clean
-  - cooked
+  - "on"
+  - "in"
+  - "open"
+  - "closed"
+  - "clean"
+  - "cooked"
