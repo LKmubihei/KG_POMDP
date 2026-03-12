@@ -57,7 +57,12 @@ class _KGTransition(StateTransitionModel):
 
         neighbours = [e.dst for e in edges]
         weights = np.array([e.weight for e in edges], dtype=float)
-        weights /= weights.sum()
+        total = weights.sum()
+        if total == 0.0:
+            # All edges have zero weight — fall back to uniform over neighbours
+            weights = np.ones(len(neighbours), dtype=float) / len(neighbours)
+        else:
+            weights /= total
         indices = np.random.choice(len(neighbours), size=n_samples, p=weights)
         return [neighbours[i] for i in indices]
 
@@ -137,12 +142,15 @@ class KGAdaptPOMDP(DiscreteActionsEnvironment):
         return False
 
     def initial_state_dist(self) -> DiscreteDistribution:
-        nodes = list(self._kg._nodes.keys())
+        nodes = [n.id for n in self._kg.get_all_nodes()]
+        if not nodes:
+            return DiscreteDistribution(values=["unknown"], probabilities=[1.0])
         n = len(nodes)
         probs = np.ones(n, dtype=float) / n
         return DiscreteDistribution(values=nodes, probs=probs)
 
     def initial_observation_dist(self) -> DiscreteDistribution:
+        # Uniform prior over all possible observations
         obs = [_OBS_FOUND, _OBS_NOT_FOUND, _OBS_NONE]
         probs = np.array([1.0 / 3, 1.0 / 3, 1.0 / 3])
         return DiscreteDistribution(values=obs, probs=probs)

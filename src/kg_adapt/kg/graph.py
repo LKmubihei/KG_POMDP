@@ -1,6 +1,6 @@
 from __future__ import annotations
 from dataclasses import dataclass, field
-from typing import Any, Dict, Literal, Optional
+from typing import Any, Dict, List, Literal, Optional
 import networkx as nx
 
 __all__ = ["KGNode", "KGEdge", "KnowledgeGraph"]
@@ -108,6 +108,10 @@ class KnowledgeGraph:
         """Build KG from task description and human schema."""
         kg = cls()
         return kg
+
+    def get_all_nodes(self) -> List[KGNode]:
+        """Return all nodes in the graph."""
+        return list(self._nodes.values())
 
     def query_subgraph(self, task: str) -> nx.DiGraph:
         """Return task-relevant subgraph."""

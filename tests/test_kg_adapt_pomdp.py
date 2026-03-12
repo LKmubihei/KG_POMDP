@@ -19,6 +19,7 @@ def test_state_transition_listen_stays():
     model = env.state_transition_model(state="cup_01", action="observe")
     samples = model.sample(n_samples=10)
     assert all(isinstance(s, str) for s in samples)
+    assert all(s == "cup_01" for s in samples)
 
 def test_observation_model_returns_distribution():
     env = KGAdaptPOMDP(kg=_make_kg(), candidate_actions=["observe"])
