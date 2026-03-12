@@ -1,0 +1,8 @@
+defaults:
+  - kg: default
+  - tagger: default
+  - task: make_tea
+
+max_outer_steps: 200
+max_inner_steps: 50
+seed: 42

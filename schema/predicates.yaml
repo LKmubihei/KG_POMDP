@@ -1,0 +1,7 @@
+deterministic_candidates:
+  - on
+  - in
+  - open
+  - closed
+  - clean
+  - cooked
