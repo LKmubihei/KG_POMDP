@@ -90,6 +90,17 @@ class _KGObservation(ObservationModel):
         indices = np.random.choice(2, size=n_samples, p=probs)
         return [choices[i] for i in indices]
 
+    def probability(self, values: List[Any]) -> np.ndarray:
+        """Return observation probability for each value in *values*."""
+        node = self._kg.get_node(self.next_state)
+        certainty = node.certainty if node is not None else 0.5
+        prob_map = {
+            _OBS_FOUND: certainty if self.action != "observe" else 0.0,
+            _OBS_NOT_FOUND: (1.0 - certainty) if self.action != "observe" else 0.0,
+            _OBS_NONE: 1.0 if self.action == "observe" else 0.0,
+        }
+        return np.array([prob_map.get(v, 0.0) for v in values], dtype=float)
+
 
 class KGAdaptPOMDP(DiscreteActionsEnvironment):
     """POMDP environment that wraps a KnowledgeGraph for adaptive task planning.
