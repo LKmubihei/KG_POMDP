@@ -9,6 +9,7 @@ from kg_adapt.kg.repair_engine import KGRepairEngine
 from kg_adapt.planner.task_graph import TaskGraph, TaskStep
 from kg_adapt.planner.pddl_planner import PDDLPlanner
 from kg_adapt.planner.pomdp_planner import POMDPPlanner, BeliefState
+from kg_adapt.planner.kg_adapt_pomdp import KGAdaptPOMDP
 from kg_adapt.tagger.human_schema import HumanSchema
 from kg_adapt.tagger.system_validator import SystemValidator
 
@@ -96,26 +97,44 @@ class KGAdaptAgent:
     def _run_u_step(self, step: TaskStep, env: Any) -> bool:
         """Run one uncertain POMDP step using all four KG roles."""
         # Role 1: KG as Belief Prior — initialize belief from KG
-        obj_id = step.goal_conditions[0].split("(")[-1].rstrip(")") if step.goal_conditions else None
+        if step.goal_conditions:
+            inner = step.goal_conditions[0].split("(")[-1].rstrip(")")
+            obj_id = inner.split(",")[0].strip()
+        else:
+            obj_id = None
         prior_dist = self._belief_prior.get_prior(obj_id, "on") if obj_id else {}
         current_belief = BeliefState(particles=prior_dist) if prior_dist else BeliefState()
 
         # Role 2: KG as Action Pruning — get pruned action space
-        candidate_actions = [
-            {"action": "PickUp", "object": obj_id},
-            {"action": "LookAt", "object": obj_id},
-            {"action": "MoveToObject", "object": obj_id},
-        ] if obj_id else [{"action": "observe"}]
+        candidate_actions = (
+            [
+                {"action": "PickUp", "object": obj_id},
+                {"action": "LookAt", "object": obj_id},
+                {"action": "MoveToObject", "object": obj_id},
+            ]
+            if obj_id
+            else [{"action": "observe"}]
+        )
         pruned_actions = self._action_pruner.prune(candidate_actions, current_state={})
+        action_names = [a["action"] for a in pruned_actions] if pruned_actions else ["observe"]
 
-        policy = self._pomdp.solve(current_belief)
+        # Build KGAdaptPOMDP environment for POMCP (Role 3: KG as Transition Model)
+        pomdp_env = KGAdaptPOMDP(
+            kg=self.kg,
+            candidate_actions=action_names,
+        )
+
+        policy = self._pomdp.solve(current_belief, pomdp=pomdp_env)
         inner_steps = 0
 
         while inner_steps < self.max_inner_steps:
             inner_steps += 1
             action = policy(current_belief)
             obs = env.execute({"action": action})
-            current_belief = current_belief.update(action, obs.state)
+            obs_str = "found" if obs.success else "not_found"
+            current_belief = current_belief.update(
+                action=action, observation={"obs": obs_str}, pomdp=pomdp_env
+            )
             self.kg.update(obs)
 
             if not obs.success:

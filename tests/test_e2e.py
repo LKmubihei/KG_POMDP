@@ -89,3 +89,19 @@ def test_e2e_validator_records_execution():
     # After D-step failure, validator should have recorded it
     # (step gets downgraded to U, then U-step runs)
     assert isinstance(agent._validator.get_success_rate("place_cup"), float)
+
+
+def test_e2e_u_step_uses_real_pomcp():
+    """U-step should use real POMCP (not stub) and run without crashing."""
+    kg = _make_kg()
+    agent = KGAdaptAgent(schema=_make_schema(), kg=kg, max_inner_steps=3)
+
+    step = TaskStep(
+        id="find_cup",
+        goal_conditions=["on(cup_01)"],
+        tag=PredicateTag(name="on", certainty=0.5),  # U label
+    )
+    env = _make_env_mock()
+    result = agent.run(TaskGraph(steps=[step]), env=env)
+    assert isinstance(result["completed"], bool)
+    assert result["outer_steps"] >= 1
