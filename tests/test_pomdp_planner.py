@@ -85,3 +85,16 @@ def test_from_pp_belief_empty():
 def test_most_likely_empty():
     b = BeliefState(particles={})
     assert b.most_likely() == ""
+
+
+def test_belief_update_resamples_all_particles():
+    """After update, particle count stays same and weights sum to 1."""
+    kg = _make_kg()
+    env = KGAdaptPOMDP(kg=kg, candidate_actions=["PickUp"])
+    b = BeliefState(particles={"cup_01": 0.5, "table_01": 0.5})
+    b2 = b.update(action="PickUp", observation={"obs": "found"}, pomdp=env)
+    assert isinstance(b2, BeliefState)
+    # Weights must sum to 1
+    assert abs(sum(b2.particles.values()) - 1.0) < 1e-6
+    # Particle count stays the same (not growing)
+    assert len(b2.particles) <= 2

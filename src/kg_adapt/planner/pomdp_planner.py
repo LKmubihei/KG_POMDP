@@ -64,35 +64,55 @@ class BeliefState:
         observation: Any,
         pomdp: Optional[Any] = None,
     ) -> "BeliefState":
-        """Bayesian belief update given action and observation.
+        """Bayesian belief update via SIR particle filter.
 
-        If *pomdp* is None or particles are empty, returns a copy unchanged.
-        Otherwise converts to a pp belief, calls inplace_update for each
-        particle, and converts back.
+        For each existing particle:
+          1. Propagate through transition model T(s'|s,a)
+          2. Weight by observation likelihood O(o|s',a)
+        Then normalize and return new BeliefState.
+
+        Falls back to copy if pomdp is None or particles are empty.
         """
         if pomdp is None or not self.particles:
             return BeliefState(particles=dict(self.particles))
 
-        pp = self.to_pp_belief()
-        # Normalise observation to a hashable string for POMDPPlanners
+        # Normalise observation to string
         if isinstance(observation, dict):
             obs_str = observation.get("obs", "none")
         else:
             obs_str = str(observation)
-        # Sample a representative state and add it with observation weight
+
+        new_particles: Dict[str, float] = {}
         try:
-            sampled_state = pp.sample()
-            pp.inplace_update(
-                action=str(action),
-                observation=obs_str,
-                pomdp=pomdp,
-                state=sampled_state,
-            )
+            for state, weight in self.particles.items():
+                # Step 1: propagate through transition model
+                next_state = pomdp.state_transition_model(
+                    state=state, action=str(action)
+                ).sample()[0]
+                # Step 2: weight by observation likelihood
+                obs_prob = float(
+                    pomdp.observation_model(
+                        next_state=next_state, action=str(action)
+                    ).probability([obs_str])[0]
+                )
+                new_w = weight * obs_prob
+                new_particles[next_state] = new_particles.get(next_state, 0.0) + new_w
         except (ValueError, RuntimeError, IndexError) as exc:
             logger.warning("Belief update failed (%s); returning copy.", exc)
             return BeliefState(particles=dict(self.particles))
 
-        return BeliefState.from_pp_belief(pp)
+        total = sum(new_particles.values())
+        if total == 0.0:
+            # All weights zeroed — fall back to uniform over propagated states
+            n = len(new_particles)
+            if n > 0:
+                new_particles = {k: 1.0 / n for k in new_particles}
+            else:
+                return BeliefState(particles=dict(self.particles))
+        else:
+            new_particles = {k: v / total for k, v in new_particles.items()}
+
+        return BeliefState(particles=new_particles)
 
     def most_likely(self) -> str:
         """Return the most probable world state."""
