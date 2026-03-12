@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import sys
 from pathlib import Path
-from typing import Any, List
+from typing import Any, List, Optional
 
 import numpy as np
 
@@ -120,9 +120,11 @@ class KGAdaptPOMDP(DiscreteActionsEnvironment):
         kg: KnowledgeGraph,
         candidate_actions: List[str],
         discount_factor: float = 0.95,
+        goal_state: Optional[str] = None,
     ) -> None:
         self._kg = kg
         self._candidate_actions = list(candidate_actions)
+        self._goal_state = goal_state
         super().__init__(
             discount_factor=discount_factor,
             name="KGAdaptPOMDP",
@@ -150,15 +152,22 @@ class KGAdaptPOMDP(DiscreteActionsEnvironment):
         return -1.0
 
     def is_terminal(self, state: Any) -> bool:
-        return False
+        if self._goal_state is None:
+            return False
+        return str(state) == self._goal_state
 
     def initial_state_dist(self) -> DiscreteDistribution:
-        nodes = [n.id for n in self._kg.get_all_nodes()]
+        nodes = self._kg.get_all_nodes()
         if not nodes:
             return DiscreteDistribution(values=["unknown"], probabilities=[1.0])
-        n = len(nodes)
-        probs = np.ones(n, dtype=float) / n
-        return DiscreteDistribution(values=nodes, probs=probs)
+        ids = [n.id for n in nodes]
+        weights = np.array([n.certainty for n in nodes], dtype=float)
+        total = weights.sum()
+        if total == 0.0:
+            weights = np.ones(len(nodes), dtype=float) / len(nodes)
+        else:
+            weights /= total
+        return DiscreteDistribution(values=ids, probs=weights)
 
     def initial_observation_dist(self) -> DiscreteDistribution:
         # Uniform prior over all possible observations

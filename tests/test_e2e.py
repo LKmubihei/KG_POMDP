@@ -58,7 +58,7 @@ def test_e2e_single_u_step_converges():
     env = _make_env_mock()
 
     result = agent.run(task_graph=task_graph, env=env)
-    # With stub POMDP, belief won't converge → step fails → task incomplete
+    # With real POMCP, belief may or may not converge in 5 steps
     # This tests the loop runs without crashing
     assert isinstance(result["completed"], bool)
     assert result["outer_steps"] >= 1
@@ -105,3 +105,15 @@ def test_e2e_u_step_uses_real_pomcp():
     result = agent.run(TaskGraph(steps=[step]), env=env)
     assert isinstance(result["completed"], bool)
     assert result["outer_steps"] >= 1
+
+
+def test_e2e_observe_action_produces_none_observation():
+    """When action is 'observe', belief update should use 'none' not 'found'."""
+    from kg_adapt.planner.kg_adapt_pomdp import KGAdaptPOMDP
+    from kg_adapt.planner.pomdp_planner import BeliefState
+
+    kg = _make_kg()
+    env_pomdp = KGAdaptPOMDP(kg=kg, candidate_actions=["observe"])
+    b = BeliefState(particles={"cup_01": 0.6, "table_01": 0.4})
+    b2 = b.update(action="observe", observation={"obs": "none"}, pomdp=env_pomdp)
+    assert abs(sum(b2.particles.values()) - 1.0) < 1e-6

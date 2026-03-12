@@ -122,6 +122,7 @@ class KGAdaptAgent:
         pomdp_env = KGAdaptPOMDP(
             kg=self.kg,
             candidate_actions=action_names,
+            goal_state=obj_id,
         )
 
         policy = self._pomdp.solve(current_belief, pomdp=pomdp_env)
@@ -131,7 +132,7 @@ class KGAdaptAgent:
             inner_steps += 1
             action = policy(current_belief)
             obs = env.execute({"action": action})
-            obs_str = "found" if obs.success else "not_found"
+            obs_str = "none" if action == "observe" else ("found" if obs.success else "not_found")
             current_belief = current_belief.update(
                 action=action, observation={"obs": obs_str}, pomdp=pomdp_env
             )
