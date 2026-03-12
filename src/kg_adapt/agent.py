@@ -12,6 +12,7 @@ from kg_adapt.planner.pomdp_planner import POMDPPlanner, BeliefState
 from kg_adapt.planner.kg_adapt_pomdp import KGAdaptPOMDP
 from kg_adapt.tagger.human_schema import HumanSchema
 from kg_adapt.tagger.system_validator import SystemValidator
+from kg_adapt.tagger.llm_annotator import LLMAnnotator
 
 logger = logging.getLogger(__name__)
 
@@ -49,6 +50,40 @@ class KGAdaptAgent:
         self._action_pruner = KGActionPruner(self.kg)
         self._transition = KGTransitionModel(self.kg)
         self._repair = KGRepairEngine(self.kg, llm_client=llm_client, llm_model=llm_model)
+        self._annotator: Optional[LLMAnnotator] = (
+            LLMAnnotator(llm_client, model=llm_model) if llm_client is not None else None
+        )
+
+    def annotate_task(self, task_description: str, task_graph: TaskGraph) -> None:
+        """Annotate task step certainties using LLM.
+
+        For each step, calls LLMAnnotator with the predicate name and updates
+        step.tag.certainty in-place. Skips always_uncertain predicates.
+        No-op if no LLM client was provided.
+        """
+        if self._annotator is None:
+            return
+
+        predicates = list({
+            s.tag.name for s in task_graph.steps
+            if s.tag.name not in self.schema.always_uncertain
+        })
+        if not predicates:
+            return
+
+        kg_context = {
+            "nodes": [n.id for n in self.kg.get_all_nodes()],
+            "edge_count": len(self.kg._edges),
+        }
+        tags = self._annotator.annotate(task_description, predicates, kg_context)
+
+        for step in task_graph.steps:
+            if step.tag.name in self.schema.always_uncertain:
+                continue
+            if step.tag.name in tags:
+                step.tag.certainty = tags[step.tag.name].certainty
+                step.tag.source = tags[step.tag.name].source
+                step.tag.evidence = tags[step.tag.name].evidence
 
     def run(self, task_graph: TaskGraph, env: Any) -> Dict[str, Any]:
         """Execute the annotated task graph."""
