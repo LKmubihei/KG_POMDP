@@ -68,3 +68,20 @@ def test_to_pp_belief_roundtrip():
     b2 = BeliefState.from_pp_belief(pp)
     assert set(b2.particles.keys()) == {"cup_01", "table_01"}
     assert abs(sum(b2.particles.values()) - 1.0) < 1e-6
+
+
+def test_from_pp_belief_empty():
+    from POMDPPlanners.core.belief import WeightedParticleBeliefStateUpdate
+    import sys
+    from pathlib import Path
+    pp_root = Path("/home/pc/KG_pomdp/POMDPPlanners")
+    if str(pp_root) not in sys.path:
+        sys.path.insert(0, str(pp_root))
+    pp = WeightedParticleBeliefStateUpdate(particles=[], weights=[])
+    b = BeliefState.from_pp_belief(pp)
+    assert b.particles == {}
+
+
+def test_most_likely_empty():
+    b = BeliefState(particles={})
+    assert b.most_likely() == ""

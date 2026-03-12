@@ -83,7 +83,7 @@ class BeliefState:
                 pomdp=pomdp,
                 state=sampled_state,
             )
-        except Exception as exc:
+        except (ValueError, RuntimeError, IndexError) as exc:
             logger.warning("Belief update failed (%s); returning copy.", exc)
             return BeliefState(particles=dict(self.particles))
 
@@ -91,6 +91,8 @@ class BeliefState:
 
     def most_likely(self) -> str:
         """Return the most probable world state."""
+        if not self.particles:
+            return ""
         return max(self.particles, key=self.particles.__getitem__)
 
     def is_converged(self, threshold: float = 0.9) -> bool:
