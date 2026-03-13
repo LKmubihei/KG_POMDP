@@ -118,6 +118,7 @@ class AI2THOREnv:
         self.scene_id = scene_id
         self._proc_env: Optional[Any] = None
         self._initialized = False
+        self.n_rooms_visited: int = 0  # incremented by _walk_to_room
 
     def _ensure_init(self) -> None:
         if not self._initialized:
@@ -136,6 +137,7 @@ class AI2THOREnv:
         logger.info("Loading ProcEnv scene_id=%d from %s", self.scene_id, self.file_dir)
         self._proc_env = ProcEnv(self.file_dir, self.scene_id)
         self._initialized = True
+        self.n_rooms_visited = 0  # reset counter on scene reload
         epog_obs = self._proc_env.get_observations()
         return _epog_obs_to_kg_observation(epog_obs)
 
@@ -240,6 +242,7 @@ class AI2THOREnv:
         self._proc_env.step(
             Action(((robot_id, room_id), (robot_id, room_id)), action_type=ActionType.Walk)
         )
+        self.n_rooms_visited += 1
         epog_obs = self._proc_env.get_observations()
         obs = _epog_obs_to_kg_observation(epog_obs)
 
