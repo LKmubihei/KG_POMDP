@@ -53,16 +53,33 @@ def _epog_obs_to_kg_observation(epog_obs: Any) -> Observation:
     return Observation(success=True, state=state, metadata=metadata)
 
 
-def _build_kg_from_state_graph(state_graph: Any) -> KnowledgeGraph:
-    """Build a KnowledgeGraph from EPoG's SceneGraph."""
+def _build_kg_from_state_graph(
+    state_graph: Any,
+    include_ids: Optional[set] = None,
+) -> KnowledgeGraph:
+    """Build a KnowledgeGraph from EPoG's SceneGraph.
+
+    Parameters
+    ----------
+    state_graph : EPoG SceneGraph
+    include_ids : optional set of int node IDs to include.
+        If None, all non-virtual nodes are included (full KG).
+        Pass ``set(state_graph.get_base_nodes_id())`` for partial KG
+        containing only rooms and receptacles.
+    """
     kg = KnowledgeGraph()
     for node_id, node in state_graph.node_dict.items():
         if node.is_virtual():
             continue
+        if include_ids is not None and node_id not in include_ids:
+            continue
+        subtype = "room" if node.is_room() else (
+            "receptacle" if node.category in _RECEPTACLE_CATEGORIES else "object"
+        )
         kg_node = KGNode(
             id=str(node_id),
             type=_node_type(node.category),
-            attributes={"category": node.category},
+            attributes={"category": node.category, "subtype": subtype},
             certainty=1.0,
         )
         kg.add_node(kg_node)
@@ -71,6 +88,8 @@ def _build_kg_from_state_graph(state_graph: Any) -> KnowledgeGraph:
             continue
         child_node = state_graph.node_dict[child_id]
         if child_node.is_virtual():
+            continue
+        if include_ids is not None and child_id not in include_ids:
             continue
         kg_edge = KGEdge(
             src=str(child_id),
@@ -121,7 +140,19 @@ class AI2THOREnv:
         return _epog_obs_to_kg_observation(epog_obs)
 
     def get_initial_kg(self) -> KnowledgeGraph:
-        """Return a KnowledgeGraph built from the full initial state graph."""
+        """Return a partial KnowledgeGraph: rooms + receptacles only.
+
+        Mirrors EPoG's get_init_graph() — robot starts without knowing where
+        task objects are, only the scene structure (rooms and furniture).
+        Task objects discovered via WalkToRoom + observe actions.
+        """
+        self._ensure_init()
+        sg = self._proc_env.state_graph
+        base_ids = set(sg.get_base_nodes_id())
+        return _build_kg_from_state_graph(sg, include_ids=base_ids)
+
+    def get_full_kg(self) -> KnowledgeGraph:
+        """Return a full KnowledgeGraph with all object locations known."""
         self._ensure_init()
         return _build_kg_from_state_graph(self._proc_env.state_graph)
 
@@ -143,6 +174,15 @@ class AI2THOREnv:
             return self._execute_pddl_plan(action["actions"])
 
         action_name = action.get("action", "observe")
+
+        # --- Room navigation: WalkToRoom_{room_id} ---
+        if action_name.startswith("WalkToRoom_"):
+            room_id_str = action_name[len("WalkToRoom_"):]
+            try:
+                return self._walk_to_room(int(room_id_str))
+            except (ValueError, TypeError):
+                logger.warning("execute: bad room id in '%s'", action_name)
+                return Observation(success=False, state={})
 
         # --- High-level goal achievement ---
         if action_name == "AchieveGoal":
@@ -187,6 +227,40 @@ class AI2THOREnv:
         logger.warning("execute: unknown action '%s', returning observation", action_name)
         epog_obs = self._proc_env.get_observations()
         return _epog_obs_to_kg_observation(epog_obs)
+
+    def _walk_to_room(self, room_id: int) -> "Observation":
+        """Walk robot to room_id, open visible closed containers, return merged observation."""
+        from pog.planning.action import Action, ActionType
+
+        sg = self._proc_env.state_graph
+        if room_id not in sg.node_dict:
+            logger.warning("_walk_to_room: room %d not in node_dict", room_id)
+            return Observation(success=False, state={})
+        robot_id = sg.robot_node_id
+        self._proc_env.step(
+            Action(((robot_id, room_id), (robot_id, room_id)), action_type=ActionType.Walk)
+        )
+        epog_obs = self._proc_env.get_observations()
+        obs = _epog_obs_to_kg_observation(epog_obs)
+
+        # Open all visible closed containers, then re-observe to see contents
+        closed = list(epog_obs.closed_containers)
+        if closed:
+            logger.info("_walk_to_room: room %d has %d closed containers, opening", room_id, len(closed))
+            for cid in closed:
+                self._proc_env.step(
+                    Action(((robot_id, cid), (robot_id, cid)), action_type=ActionType.Open)
+                )
+            epog_obs2 = self._proc_env.get_observations()
+            obs2 = _epog_obs_to_kg_observation(epog_obs2)
+            # Merge: combine both observations' state dicts
+            for rel, pairs in obs2.state.items():
+                for pair in pairs:
+                    if pair not in obs.state.get(rel, []):
+                        obs.state.setdefault(rel, []).append(pair)
+
+        logger.info("_walk_to_room: room %d → %d visible edges", room_id, sum(len(v) for v in obs.state.values()))
+        return obs
 
     def _execute_goal_str(self, goal_str: str) -> "Observation":
         """Parse 'on(child_id,parent_id)' and execute Walk+Pick+Walk+Place."""

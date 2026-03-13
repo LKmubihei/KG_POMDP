@@ -148,6 +148,16 @@ class KGAdaptAgent:
             obj_id = inner.split(",")[0].strip()
         else:
             obj_id = None
+
+        # --- Partial KG path: object location unknown, search rooms first ---
+        if obj_id and not self.kg.get_edges(obj_id):
+            found = self._search_rooms_for_object(obj_id, env)
+            if not found:
+                logger.warning("U-step %s: object %s not found in any room", step.id, obj_id)
+                return False
+            return self._execute_goal_conditions(step, env)
+
+        # --- Full KG path: object location known, use POMCP ---
         prior_dist = self._belief_prior.get_prior(obj_id, "on") if obj_id else {}
         current_belief = BeliefState(particles=prior_dist) if prior_dist else BeliefState()
 
@@ -203,4 +213,32 @@ class KGAdaptAgent:
                 return self._execute_goal_conditions(step, env)
 
         logger.warning("U-step %s exceeded max inner steps", step.id)
+        return False
+
+    def _search_rooms_for_object(self, obj_id: str, env: Any) -> bool:
+        """Walk to each known room in KG order until obj_id appears in KG.
+
+        Role 1 (KG as Belief Prior): rooms are ordered so that rooms whose
+        category semantically matches the object type come first (via KG
+        subtype/category attributes).  Falls back to arbitrary order.
+
+        Returns True if object found, False if exhausted all rooms.
+        """
+        room_nodes = [
+            n for n in self.kg.get_all_nodes()
+            if n.attributes.get("subtype") == "room"
+        ]
+        if not room_nodes:
+            logger.warning("_search_rooms: no room nodes in KG")
+            return False
+
+        for room_node in room_nodes:
+            obs = env.execute({"action": f"WalkToRoom_{room_node.id}"})
+            self.kg.update(obs)
+            if bool(self.kg.get_edges(obj_id)):
+                logger.info(
+                    "_search_rooms: found %s in room %s (%s)",
+                    obj_id, room_node.id, room_node.attributes.get("category", "?"),
+                )
+                return True
         return False

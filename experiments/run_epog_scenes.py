@@ -115,8 +115,13 @@ def run_scene(task_dir: str, scene_id: int) -> Dict[str, Any]:
         env.reset()
         kg = env.get_initial_kg()
         logger.info(
-            "Scene %d: KG has %d nodes, %d edges",
+            "Scene %d: partial KG — %d nodes (rooms+receptacles), %d edges",
             scene_id, len(kg._nodes), len(kg._edges),
+        )
+        full_kg = env.get_full_kg()
+        logger.info(
+            "Scene %d: full KG  — %d nodes, %d edges (oracle reference)",
+            scene_id, len(full_kg._nodes), len(full_kg._edges),
         )
 
         # Extract goal relations by diffing start vs goal SceneGraph
@@ -146,8 +151,11 @@ def run_scene(task_dir: str, scene_id: int) -> Dict[str, Any]:
 
         result["scene_id"] = scene_id
         result["elapsed_s"] = round(elapsed, 2)
-        result["n_nodes"] = len(kg._nodes)
-        result["n_edges"] = len(kg._edges)
+        result["n_nodes_partial"] = len(kg._nodes)
+        result["n_nodes_full"] = len(full_kg._nodes)
+        result["n_edges_partial"] = len(kg._edges)
+        result["n_d_steps"] = n_d
+        result["n_u_steps"] = n_u
         logger.info("Scene %d result: %s", scene_id, result)
         return result
 
@@ -192,22 +200,26 @@ def main() -> None:
         results.append(r)
 
     # Print summary table
-    print("\n" + "=" * 60)
-    print(f"Task: {args.task}  |  Scenes evaluated: {len(results)}")
-    print("=" * 60)
-    print(f"{'Scene':>8}  {'Success':>8}  {'Steps':>6}  {'Nodes':>6}  {'Time(s)':>8}")
-    print("-" * 60)
+    print("\n" + "=" * 75)
+    print(f"Task: {args.task}  |  Scenes: {len(results)}  |  partial KG (rooms+receptacles only)")
+    print("=" * 75)
+    print(f"{'Scene':>8}  {'Success':>8}  {'Steps':>6}  {'D/U':>5}  "
+          f"{'KG%':>5}  {'Time(s)':>8}")
+    print("-" * 75)
     n_success = 0
     for r in results:
         success = r.get("completed", False)
         n_success += int(success)
+        n_partial = r.get("n_nodes_partial", 0)
+        n_full = r.get("n_nodes_full", 1)
+        kg_pct = round(n_partial / n_full * 100) if n_full else 0
+        nd, nu = r.get("n_d_steps", "?"), r.get("n_u_steps", "?")
         print(
             f"{r['scene_id']:>8}  {'✓' if success else '✗':>8}  "
-            f"{r.get('outer_steps', '?'):>6}  "
-            f"{r.get('n_nodes', '?'):>6}  "
-            f"{r.get('elapsed_s', '?'):>8}"
+            f"{r.get('outer_steps', '?'):>6}  {nd}/{nu:>3}  "
+            f"{kg_pct:>4}%  {r.get('elapsed_s', '?'):>8}"
         )
-    print("=" * 60)
+    print("=" * 75)
     print(f"Success rate: {n_success}/{len(results)} = {n_success/len(results)*100:.1f}%")
 
 
