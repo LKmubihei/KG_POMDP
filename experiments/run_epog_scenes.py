@@ -57,6 +57,13 @@ def _build_task_graph(relations: List[tuple], kg: Any, theta: float = 0.8) -> An
     """Convert goal-relation tuples into a KG-ADAPT TaskGraph.
 
     Each relation is (child_id_int, relation_type_str, parent_id_int).
+
+    Certainty assignment:
+      - If the child object's CURRENT location is known in the KG
+        (any edge from child_id exists), certainty=1.0 → D-step (PDDL).
+      - Otherwise certainty=0.0 → U-step (POMCP search).
+    This mirrors the paper's intent: D = "we know where to find it and
+    how to manipulate it"; U = "location unknown, need to search".
     """
     from kg_adapt.planner.task_graph import TaskGraph, TaskStep
     from kg_adapt.tagger.predicate_tag import PredicateTag
@@ -66,8 +73,11 @@ def _build_task_graph(relations: List[tuple], kg: Any, theta: float = 0.8) -> An
         child_id, parent_id = str(child_id_raw), str(parent_id_raw)
         goal_cond = f"{rel_type}({child_id},{parent_id})"
 
-        # certainty = 0 because the edge does NOT yet exist in KG at start
-        tag = PredicateTag(name=rel_type, certainty=0.0, theta=theta)
+        # D-step if child's current location is in the KG (object is known)
+        child_known = bool(kg.get_edges(child_id)) if kg is not None else False
+        certainty = 1.0 if child_known else 0.0
+
+        tag = PredicateTag(name=rel_type, certainty=certainty, theta=theta)
         step = TaskStep(
             id=f"step_{i}_{rel_type}_{child_id}_to_{parent_id}",
             goal_conditions=[goal_cond],
@@ -117,6 +127,9 @@ def run_scene(task_dir: str, scene_id: int) -> Dict[str, Any]:
         logger.info("Scene %d: %d goal relations", scene_id, len(relations))
 
         task_graph = _build_task_graph(relations, kg)
+        n_d = sum(1 for s in task_graph.steps if s.label == "D")
+        n_u = sum(1 for s in task_graph.steps if s.label == "U")
+        logger.info("Scene %d: %d D-steps (PDDL), %d U-steps (POMCP)", scene_id, n_d, n_u)
         schema = _build_schema()
 
         agent = KGAdaptAgent(
