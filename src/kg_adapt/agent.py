@@ -124,10 +124,21 @@ class KGAdaptAgent:
         """Run one deterministic PDDL step. Returns True on success."""
         plan = self._pddl.solve_step(step, kg=self.kg)
         if plan is None:
-            return False
+            # PDDL failed — fall back to direct goal execution
+            logger.info("D-step %s: PDDL returned no plan, trying direct AchieveGoal", step.id)
+            return self._execute_goal_conditions(step, env)
         obs = env.execute({"actions": plan})
         self.kg.update(obs)
         return obs.success
+
+    def _execute_goal_conditions(self, step: TaskStep, env: Any) -> bool:
+        """Execute all goal conditions of a step via AchieveGoal actions."""
+        for goal_cond in step.goal_conditions:
+            obs = env.execute({"action": "AchieveGoal", "goal": goal_cond})
+            self.kg.update(obs)
+            if not obs.success:
+                return False
+        return True
 
     def _run_u_step(self, step: TaskStep, env: Any) -> bool:
         """Run one uncertain POMDP step using all four KG roles."""
@@ -166,7 +177,12 @@ class KGAdaptAgent:
         while inner_steps < self.max_inner_steps:
             inner_steps += 1
             action = policy(current_belief)
-            obs = env.execute({"action": action})
+            # Build full action dict with object id for env.execute()
+            if action == "observe":
+                env_action = {"action": "observe"}
+            else:
+                env_action = {"action": action, "object": obj_id} if obj_id else {"action": action}
+            obs = env.execute(env_action)
             obs_str = "none" if action == "observe" else ("found" if obs.success else "not_found")
             current_belief = current_belief.update(
                 action=action, observation={"obs": obs_str}, pomdp=pomdp_env
@@ -183,7 +199,8 @@ class KGAdaptAgent:
                     current_belief = BeliefState(particles=repair_result.reset_belief)
 
             if current_belief.is_converged():
-                return True
+                # Belief converged: object found, now execute the actual manipulation
+                return self._execute_goal_conditions(step, env)
 
         logger.warning("U-step %s exceeded max inner steps", step.id)
         return False
