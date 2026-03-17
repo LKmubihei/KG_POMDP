@@ -68,35 +68,50 @@ class _KGTransition(StateTransitionModel):
 
 
 class _KGObservation(ObservationModel):
-    """Observation model backed by KG node certainty.
+    """Observation model backed by KG object→location edge weights.
 
     - ``observe`` action: always returns ``"none"`` (no information gained).
     - Any other action: returns ``"found"`` with probability equal to the
-      node's certainty, ``"not_found"`` otherwise.
+      edge weight from *obj_id* to *next_state* (i.e. how likely the target
+      object is at this location).  Falls back to node certainty if obj_id
+      is not provided or no edge exists.
     """
 
-    def __init__(self, next_state: str, action: str, kg: KnowledgeGraph) -> None:
+    def __init__(
+        self,
+        next_state: str,
+        action: str,
+        kg: KnowledgeGraph,
+        obj_id: Optional[str] = None,
+    ) -> None:
         super().__init__(next_state=next_state, action=action)
         self._kg = kg
+        self._obj_id = obj_id
+
+    def _found_prob(self) -> float:
+        """P("found" | next_state, action) — probability object is here."""
+        if self._obj_id:
+            edges = self._kg.get_edges(self._obj_id, dst=self.next_state)
+            if edges:
+                return float(edges[0].weight)
+        # Fallback: use location node certainty (typically 1.0, so not discriminative)
+        node = self._kg.get_node(self.next_state)
+        return node.certainty if node is not None else 0.5
 
     def sample(self, n_samples: int = 1) -> List[str]:
         if self.action == "observe":
             return [_OBS_NONE] * n_samples
 
-        node = self._kg.get_node(self.next_state)
-        certainty = node.certainty if node is not None else 0.5
-        probs = np.array([certainty, 1.0 - certainty])
-        choices = [_OBS_FOUND, _OBS_NOT_FOUND]
-        indices = np.random.choice(2, size=n_samples, p=probs)
-        return [choices[i] for i in indices]
+        p = self._found_prob()
+        indices = np.random.choice(2, size=n_samples, p=[p, 1.0 - p])
+        return [[_OBS_FOUND, _OBS_NOT_FOUND][i] for i in indices]
 
     def probability(self, values: List[Any]) -> np.ndarray:
         """Return observation probability for each value in *values*."""
-        node = self._kg.get_node(self.next_state)
-        certainty = node.certainty if node is not None else 0.5
+        p = self._found_prob()
         prob_map = {
-            _OBS_FOUND: certainty if self.action != "observe" else 0.0,
-            _OBS_NOT_FOUND: (1.0 - certainty) if self.action != "observe" else 0.0,
+            _OBS_FOUND: p if self.action != "observe" else 0.0,
+            _OBS_NOT_FOUND: (1.0 - p) if self.action != "observe" else 0.0,
             _OBS_NONE: 1.0 if self.action == "observe" else 0.0,
         }
         return np.array([prob_map.get(v, 0.0) for v in values], dtype=float)
@@ -121,10 +136,12 @@ class KGAdaptPOMDP(DiscreteActionsEnvironment):
         candidate_actions: List[str],
         discount_factor: float = 0.95,
         goal_state: Optional[str] = None,
+        obj_id: Optional[str] = None,
     ) -> None:
         self._kg = kg
         self._candidate_actions = list(candidate_actions)
         self._goal_state = goal_state
+        self._obj_id = obj_id
         super().__init__(
             discount_factor=discount_factor,
             name="KGAdaptPOMDP",
@@ -142,19 +159,28 @@ class KGAdaptPOMDP(DiscreteActionsEnvironment):
         return _KGTransition(state=state, action=action, kg=self._kg)
 
     def observation_model(self, next_state: Any, action: Any) -> ObservationModel:
-        return _KGObservation(next_state=next_state, action=action, kg=self._kg)
+        return _KGObservation(
+            next_state=next_state, action=action, kg=self._kg, obj_id=self._obj_id
+        )
 
     def reward(self, state: Any, action: Any) -> float:
-        """Simple reward: +10 for successful pick-up of a high-certainty node, -1 otherwise."""
+        """Reward proportional to edge weight from tracked object to this location."""
+        if action == "observe":
+            return -1.0
+        if self._obj_id:
+            edges = self._kg.get_edges(self._obj_id, dst=state)
+            if edges:
+                return 10.0 * float(edges[0].weight)
+        # Fallback: use node certainty
         node = self._kg.get_node(state)
-        if action != "observe" and node is not None and node.certainty >= 0.8:
+        if node is not None and node.certainty >= 0.8:
             return 10.0 * node.certainty
         return -1.0
 
     def is_terminal(self, state: Any) -> bool:
-        if self._goal_state is None:
-            return False
-        return str(state) == self._goal_state
+        # The localization POMDP has no absorbing terminal state;
+        # exit is controlled by BeliefState.is_converged() in the agent loop.
+        return False
 
     def initial_state_dist(self) -> DiscreteDistribution:
         nodes = self._kg.get_all_nodes()

@@ -79,6 +79,20 @@ class KnowledgeGraph:
         if not observation.success:
             return
 
+        # Auto-create nodes from metadata["new_nodes"] (populated by _walk_to_room)
+        _meta = getattr(observation, "metadata", {}) or {}
+        for node_id_str, attrs in _meta.get("new_nodes", {}).items():
+            if node_id_str not in self._nodes:
+                self.add_node(KGNode(
+                    id=node_id_str,
+                    type=attrs.get("node_type", "object"),
+                    attributes={
+                        "category": attrs.get("category", "unknown"),
+                        "subtype": attrs.get("subtype", "object"),
+                    },
+                    certainty=1.0,
+                ))
+
         # Collect observed (src, dst, predicate) keys
         observed_keys: set = set()
         for predicate, instances in observation.state.items():
@@ -112,6 +126,14 @@ class KnowledgeGraph:
     def get_all_nodes(self) -> List[KGNode]:
         """Return all nodes in the graph."""
         return list(self._nodes.values())
+
+    def get_nodes_by_category(self, category: str) -> List[KGNode]:
+        """Return all nodes whose attributes['category'] matches (case-insensitive)."""
+        cat_lower = category.lower()
+        return [
+            n for n in self._nodes.values()
+            if n.attributes.get("category", "").lower() == cat_lower
+        ]
 
     def query_subgraph(self, task: str) -> nx.DiGraph:
         """Return task-relevant subgraph."""

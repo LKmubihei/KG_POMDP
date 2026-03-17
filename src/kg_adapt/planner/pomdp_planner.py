@@ -174,3 +174,26 @@ class POMDPPlanner:
             return action
 
         return _policy
+
+    def make_room_search_policy(
+        self,
+        belief: BeliefState,
+        pomdp: Any,
+        n_simulations: int = 200,
+    ) -> Callable:
+        """Create a POMCP policy for room-search POMDP.
+
+        Like ``solve`` but tuned for room search: more simulations (the belief
+        space is small — one discrete distribution over 4-8 rooms — so 200
+        rollouts give reliable action values) and re-created each step so the
+        tree is fresh after each belief update.
+
+        Args:
+            belief: Current room-level belief state.
+            pomdp: RoomSearchPOMDP instance.
+            n_simulations: Number of POMCP rollouts per action query.
+
+        Returns:
+            A ``policy(b: BeliefState) -> str`` callable.
+        """
+        return self.solve(belief, pomdp=pomdp, n_simulations=n_simulations)

@@ -1,4 +1,4 @@
 alpha: 0.3   # weight for LLM certainty
 beta: 0.5    # weight for execution success rate
 gamma: 0.2   # weight for observation consistency
-llm_model: deepseek-v3.2
+llm_model: gpt-5

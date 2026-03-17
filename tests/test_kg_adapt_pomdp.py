@@ -46,3 +46,23 @@ def test_is_equal_observation():
     env = KGAdaptPOMDP(kg=_make_kg(), candidate_actions=["observe"])
     assert env.is_equal_observation("found", "found") is True
     assert env.is_equal_observation("found", "not_found") is False
+
+def test_is_terminal_always_false():
+    # KGAdaptPOMDP is a localization POMDP: exit is controlled by
+    # BeliefState.is_converged(), not by a terminal state.  is_terminal()
+    # should always return False regardless of goal_state.
+    env = KGAdaptPOMDP(kg=_make_kg(), candidate_actions=["PickUp"], goal_state="cup_01")
+    assert env.is_terminal("cup_01") is False
+    assert env.is_terminal("table_01") is False
+
+def test_initial_state_dist_weighted_by_certainty():
+    """Higher-certainty nodes should have higher initial probability."""
+    kg = KnowledgeGraph()
+    kg.add_node(KGNode(id="high", type="object", certainty=0.9))
+    kg.add_node(KGNode(id="low", type="object", certainty=0.1))
+    env = KGAdaptPOMDP(kg=kg, candidate_actions=["observe"])
+    dist = env.initial_state_dist()
+    samples = [dist.sample()[0] for _ in range(200)]
+    high_count = samples.count("high")
+    low_count = samples.count("low")
+    assert high_count > low_count

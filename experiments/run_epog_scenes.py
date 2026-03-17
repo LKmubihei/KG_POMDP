@@ -105,8 +105,16 @@ def _build_schema() -> Any:
 # Main evaluation loop
 # ---------------------------------------------------------------------------
 
-def run_scene(task_dir: str, scene_id: int) -> Dict[str, Any]:
-    """Run KG-ADAPT on a single scene and return metrics."""
+def run_scene(task_dir: str, scene_id: int,
+              decompose_goal: str | None = None) -> Dict[str, Any]:
+    """Run KG-ADAPT on a single scene and return metrics.
+
+    Args:
+        task_dir: Path to task data directory.
+        scene_id: EPoG scene index.
+        decompose_goal: If set, use LLM to decompose this natural-language goal
+            instead of building a TaskGraph from EPoG goal relations.
+    """
     from kg_adapt.agent import KGAdaptAgent
     from kg_adapt.env.ai2thor_env import AI2THOREnv
 
@@ -131,31 +139,58 @@ def run_scene(task_dir: str, scene_id: int) -> Dict[str, Any]:
             return {"scene_id": scene_id, "success": False, "outer_steps": 0, "error": "no relations"}
         logger.info("Scene %d: %d goal relations", scene_id, len(relations))
 
-        task_graph = _build_task_graph(relations, kg)
-        n_d = sum(1 for s in task_graph.steps if s.label == "D")
-        n_u = sum(1 for s in task_graph.steps if s.label == "U")
-        logger.info("Scene %d: %d D-steps (PDDL), %d U-steps (POMCP)", scene_id, n_d, n_u)
         schema = _build_schema()
 
-        agent = KGAdaptAgent(
-            schema=schema,
-            kg=kg,
-            max_outer_steps=50,
-            max_inner_steps=20,
-            llm_client=None,
-        )
+        # --- Decide execution path ---
+        if decompose_goal:
+            # Open-world path: LLM decomposes natural-language goal
+            api_key = os.environ.get("OPENAI_API_KEY")
+            if not api_key:
+                logger.error("--decompose requires OPENAI_API_KEY to be set")
+                return {"scene_id": scene_id, "success": False,
+                        "outer_steps": 0, "error": "no OPENAI_API_KEY"}
+            from openai import OpenAI
+            llm_client = OpenAI(api_key=api_key)
+            agent = KGAdaptAgent(
+                schema=schema,
+                kg=kg,
+                max_outer_steps=50,
+                max_inner_steps=20,
+                llm_client=llm_client,
+                llm_model=os.environ.get("OPENAI_MODEL", "gpt-4o"),
+            )
+            t0 = time.time()
+            result = agent.decompose_and_run(decompose_goal, env)
+            elapsed = time.time() - t0
+            result["mode"] = "decompose"
+        else:
+            # Classic path: TaskGraph from EPoG goal relations
+            task_graph = _build_task_graph(relations, kg)
+            n_d = sum(1 for s in task_graph.steps if s.label == "D")
+            n_u = sum(1 for s in task_graph.steps if s.label == "U")
+            logger.info("Scene %d: %d D-steps (PDDL), %d U-steps (POMCP)", scene_id, n_d, n_u)
 
-        t0 = time.time()
-        result = agent.run(task_graph, env)
-        elapsed = time.time() - t0
+            agent = KGAdaptAgent(
+                schema=schema,
+                kg=kg,
+                max_outer_steps=50,
+                max_inner_steps=20,
+                llm_client=None,
+            )
+            t0 = time.time()
+            result = agent.run(task_graph, env)
+            elapsed = time.time() - t0
+            result["n_d_steps"] = n_d
+            result["n_u_steps"] = n_u
+            result["mode"] = "classic"
 
         result["scene_id"] = scene_id
         result["elapsed_s"] = round(elapsed, 2)
         result["n_nodes_partial"] = len(kg._nodes)
         result["n_nodes_full"] = len(full_kg._nodes)
         result["n_edges_partial"] = len(kg._edges)
-        result["n_d_steps"] = n_d
-        result["n_u_steps"] = n_u
+        result.setdefault("n_d_steps", "?")
+        result.setdefault("n_u_steps", "?")
         logger.info("Scene %d result: %s", scene_id, result)
         return result
 
@@ -168,6 +203,10 @@ def main() -> None:
     parser.add_argument("--task", default="prepare_breakfast")
     parser.add_argument("--num-scenes", type=int, default=3)
     parser.add_argument("--data-dir", default="data/task")
+    parser.add_argument(
+        "--decompose", metavar="GOAL",
+        help="Use LLM to decompose this natural-language goal (requires OPENAI_API_KEY)",
+    )
     args = parser.parse_args()
 
     task_dir = os.path.join(args.data_dir, args.task)
@@ -193,19 +232,20 @@ def main() -> None:
     results = []
     for scene_id in scene_ids:
         try:
-            r = run_scene(task_dir, scene_id)
+            r = run_scene(task_dir, scene_id, decompose_goal=args.decompose)
         except Exception as e:
             logger.exception("Scene %d failed: %s", scene_id, e)
             r = {"scene_id": scene_id, "success": False, "outer_steps": 0, "error": str(e)}
         results.append(r)
 
     # Print summary table
-    print("\n" + "=" * 75)
-    print(f"Task: {args.task}  |  Scenes: {len(results)}  |  partial KG (rooms+receptacles only)")
-    print("=" * 75)
+    mode_label = f"decompose: '{args.decompose}'" if args.decompose else "classic (EPoG relations)"
+    print("\n" + "=" * 80)
+    print(f"Task: {args.task}  |  Scenes: {len(results)}  |  Mode: {mode_label}")
+    print("=" * 80)
     print(f"{'Scene':>8}  {'Success':>8}  {'Steps':>6}  {'D/U':>5}  "
           f"{'KG%':>5}  {'Time(s)':>8}")
-    print("-" * 75)
+    print("-" * 80)
     n_success = 0
     for r in results:
         success = r.get("completed", False)
@@ -213,13 +253,13 @@ def main() -> None:
         n_partial = r.get("n_nodes_partial", 0)
         n_full = r.get("n_nodes_full", 1)
         kg_pct = round(n_partial / n_full * 100) if n_full else 0
-        nd, nu = r.get("n_d_steps", "?"), r.get("n_u_steps", "?")
+        nd, nu = r.get("n_d_steps", "-"), r.get("n_u_steps", "-")
         print(
             f"{r['scene_id']:>8}  {'✓' if success else '✗':>8}  "
             f"{r.get('outer_steps', '?'):>6}  {nd}/{nu:>3}  "
             f"{kg_pct:>4}%  {r.get('elapsed_s', '?'):>8}"
         )
-    print("=" * 75)
+    print("=" * 80)
     print(f"Success rate: {n_success}/{len(results)} = {n_success/len(results)*100:.1f}%")
 
 
