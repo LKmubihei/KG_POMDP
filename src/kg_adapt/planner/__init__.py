@@ -3,7 +3,8 @@ from kg_adapt.planner.kg_adapt_domain import KGAdaptDomain
 from kg_adapt.planner.pddl_planner import PDDLPlanner
 from kg_adapt.planner.pomdp_planner import BeliefState, POMDPPlanner
 from kg_adapt.planner.kg_adapt_pomdp import KGAdaptPOMDP
-from kg_adapt.planner.room_search_pomdp import RoomSearchPOMDP
+from kg_adapt.planner.dynamic_pomdp_compiler import SearchContext, CompiledPOMDP, DynamicPOMDPCompiler
+from kg_adapt.planner.dynamic_search_pomdp import DynamicSearchPOMDP
 
 __all__ = [
     "TaskStep", "TaskGraph",
@@ -11,5 +12,6 @@ __all__ = [
     "PDDLPlanner",
     "BeliefState", "POMDPPlanner",
     "KGAdaptPOMDP",
-    "RoomSearchPOMDP",
+    "SearchContext", "CompiledPOMDP", "DynamicPOMDPCompiler",
+    "DynamicSearchPOMDP",
 ]

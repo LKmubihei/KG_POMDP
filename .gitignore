@@ -13,6 +13,7 @@ build/
 .venv/
 venv/
 /env/
+/epog-main/.venv/
 
 # Hydra outputs
 outputs/
@@ -21,6 +22,7 @@ multirun/
 # IDE
 .vscode/
 .idea/
+.claude/
 
 # Secrets
 .env
@@ -35,6 +37,24 @@ Thumbs.db
 .pytest_cache/
 .coverage
 htmlcov/
+*.log
 
 # mypy
 .mypy_cache/
+
+# Large external dependencies and checkpoints
+/Detic/
+/POMDPPlanners/
+/models
+/models/
+/epog-main/models/
+
+# Local outputs and notes
+/temp/
+/2602.04129v1.pdf
+/EPOG.pdf
+/TAMPURA.pdf
+/AUTO_REVIEW.md
+/CLAUDE.md
+/NARRATIVE_REPORT.md
+/REVIEW_STATE.json

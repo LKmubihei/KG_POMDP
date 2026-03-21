@@ -1,0 +1,75 @@
+\section{三层确定性标注器}
+\label{sec:tagger}
+
+确定性标注器（CertaintyTagger）是 KG-ADAPT 的核心组件，负责为每个任务谓词估计确定性分数 $\certainty \in [0,1]$ 并分配路由标签 $\in \{\Dtag, \Utag\}$。标注器采用三层融合架构，兼顾离线先验知识、LLM 语义理解和在线执行反馈。
+
+\subsection{Layer 1：人工模式层}
+
+人工模式层（Human Schema Layer）提供离线白名单/黑名单约束，确保基础语义正确性。该层由领域专家定义，独立于具体任务：
+
+\begin{itemize}
+  \item \textbf{强制 $\Utag$（黑名单）}：\texttt{holding}、\texttt{visible}、\texttt{opened}——这类谓词描述机器人与对象的交互状态，初始确定性始终低。
+  \item \textbf{$\Dtag$ 候选（白名单）}：\texttt{on}、\texttt{in}、\texttt{near}——位置关系谓词，可能为 $\Dtag$（若 KG 中有高权重边），也可能为 $\Utag$（若权重低）。
+  \item \textbf{强制 $\Dtag$}：\texttt{robot\_at\_room}——机器人当前位置始终已知。
+\end{itemize}
+
+人工模式层的输出为硬约束，后续层只能在白名单范围内调整标注。
+
+\subsection{Layer 2：LLM 标注层}
+
+LLM 标注层在任务初始化时调用大型语言模型，基于任务描述和 KG 子图估计每个谓词的确定性分数。输入包含：（1）任务目标自然语言描述；（2）KG 中相关节点及其边权重；（3）少样本示例（few-shot prompting）。
+
+LLM 返回每个谓词的确定性估计 $\certainty_{\text{llm}} \in [0,1]$，格式为 JSON。若 LLM 返回格式错误或超时，回退到默认值 $\certainty_{\text{llm}} = 0.5$。
+
+\textbf{LLM 先验的作用}。LLM 能利用常识知识推断对象的典型位置——例如"面包通常在厨房橱柜"的先验会使 \texttt{in(bread, cabinet)} 获得较高 $\certainty_{\text{llm}}$，即使 KG 中该边权重较低（对象位置尚未探索）。这一特性在任务初始阶段尤为重要，此时 KG 仍处于部分状态。
+
+\subsection{Layer 3：系统验证层}
+
+系统验证层（System Validator）在执行过程中持续更新确定性估计，整合三类在线信号：
+
+\textbf{（1）执行成功率}。记录每个谓词类型（predicate type）的历史执行成功率：
+\begin{equation}
+  \text{success\_rate}(p) = \frac{\text{成功执行次数}}{\text{总执行次数}} \in [0,1]
+\end{equation}
+
+\textbf{（2）观测一致性分数}。通过当前观测与信念分布的 KL 散度衡量：
+\begin{equation}
+  \text{obs\_score}(p) = \exp\left(-D_{\text{KL}}(b_{\text{obs}} \| b_{\text{prior}})\right) \in [0,1]
+\end{equation}
+高观测一致性意味着 KG 预测与实际观测吻合，对应高 $\certainty$。
+
+\textbf{（3）反事实成本检验}。评估若将标签从 $\Dtag$ 切换至 $\Utag$（或反之）的预期成本变化 $\Delta c$，仅当切换带来显著收益时才更新标签。
+
+\subsection{确定性融合与动态重标}
+
+三层输出通过加权融合得到最终确定性分数：
+\begin{equation}
+  \certainty(\tau) = \alpha \cdot \certainty_{\text{llm}} + \beta \cdot \text{success\_rate} + \gamma \cdot \text{obs\_score}
+\end{equation}
+其中 $\alpha=0.3,\, \beta=0.5,\, \gamma=0.2$（权重通过交叉验证确定）。
+
+\textbf{动态重标规则}：
+\begin{itemize}
+  \item $\Dtag \to \Utag$ 降级：当 $\Dtag$ 步骤连续失败次数 $\geq 2$，触发降级，KG 边权重同步降低。
+  \item $\Utag \to \Dtag$ 升级：当 $\Utag$ 步骤成功执行后，调用 \texttt{recalibrate()}，若 $\certainty$ 超过阈值 $\theta_{\Dtag}$，升级为 $\Dtag$，后续同类谓词直接走 PDDL 路径。
+\end{itemize}
+
+\begin{algorithm}
+\caption{CertaintyTagger.annotate(task, kg)}
+\label{alg:tagger}
+\begin{algorithmic}[1]
+\REQUIRE 任务 $\mathcal{T}$，知识图谱 $\KG$
+\ENSURE 任务图 $\mathcal{G}_{\text{task}}$
+\STATE 分解 $\mathcal{T}$ 为谓词列表 $P = \{p_1, \ldots, p_n\}$
+\FOR{每个谓词 $p_i \in P$}
+  \STATE $\text{tag}_i \leftarrow$ Layer1.check\_schema($p_i$) \hfill // 人工模式约束
+  \IF{$\text{tag}_i$ 未被强制}
+    \STATE $\certainty_{\text{llm}} \leftarrow$ Layer2.query\_llm($p_i$, $\KG$) \hfill // LLM 估计
+    \STATE $\certainty_{\text{sys}} \leftarrow$ Layer3.get\_score($p_i$) \hfill // 系统验证
+    \STATE $\certainty_i \leftarrow \alpha \cdot \certainty_{\text{llm}} + \beta \cdot \text{success\_rate}(p_i) + \gamma \cdot \certainty_{\text{sys}}$
+    \STATE $\text{tag}_i \leftarrow \Dtag$ 若 $\certainty_i \geq \theta_{\Dtag}$，否则 $\Utag$
+  \ENDIF
+\ENDFOR
+\RETURN 构建任务图 $\mathcal{G}_{\text{task}}$
+\end{algorithmic}
+\end{algorithm}

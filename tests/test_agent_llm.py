@@ -44,8 +44,12 @@ def test_agent_no_annotator_without_llm_client():
 
 
 def test_annotate_task_updates_step_certainty():
-    """annotate_task() should update step tag certainty from LLM response."""
-    client = _make_mock_llm_client({"on": 0.3})
+    """annotate_task() should update step tag certainty from LLM response.
+
+    Since annotate_task() now uses grounded goal conditions as keys
+    (e.g. "on(cup_01, table_01)"), the mock LLM must return that key.
+    """
+    client = _make_mock_llm_client({"on(cup_01, table_01)": 0.3})
     agent = KGAdaptAgent(schema=_make_schema(), llm_client=client, llm_model="gpt-4o")
 
     step = TaskStep(

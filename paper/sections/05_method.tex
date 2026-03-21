@@ -1,0 +1,88 @@
+\section{KG 引导的自适应执行}
+\label{sec:method}
+
+\subsection{KG 的四重角色}
+
+知识图谱 $\KG$ 在 KG-ADAPT 中承担四个相互协作的角色，统一了确定性与不确定性规划的世界模型。
+
+\textbf{角色 1：信念先验初始化（Belief Prior）}。POMCP 以粒子集合 $\{s^{(i)}\}_{i=1}^N$ 表示信念。初始粒子分布由 KG 边权重驱动：对象 $o$ 位于位置 $l$ 的先验概率正比于边权重 $\phi(o, l)$：
+\begin{equation}
+  P_0(s: o \mapsto l) \propto \phi_{\KG}(o, l) \cdot Z_{\text{LLM}}(l \mid \text{task})
+\end{equation}
+其中 $Z_{\text{LLM}}(l \mid \text{task})$ 为 LLM 对房间 $l$ 的 Zipf 权重（基于任务描述的语义先验）。两者乘积使粒子集中在 KG 已知高置信度位置与 LLM 语义相关房间的交集上。
+
+\textbf{角色 2：动作剪枝（Action Pruner）}。在 POMCP 扩展节点时，KG 过滤语义不合理的动作候选。若动作 $a = \texttt{inspect\_anchor}(r)$ 中的容器 $r$ 在 KG 中与目标对象类别无语义关联（即不存在 $\phi(\text{obj\_type}, r) > \epsilon$ 的路径），则从搜索树中剪除该分支：
+\begin{equation}
+  \mathcal{A}_{\text{pruned}}(s) = \{a \in \mathcal{A} \mid \exists \text{ KG-path}(a, \text{goal\_type}, \epsilon_{\text{prune}})\}
+\end{equation}
+动作剪枝将有效分支因子从 $|\mathcal{A}|$ 降至通常不超过 5 个候选，显著减少 POMCP 所需模拟次数。
+
+\textbf{角色 3：转移模型约束（Transition Constraint）}。KG 约束状态转移的合法性：若 KG 中 $\phi(\text{container}, \text{room}) < 0.3$，则 \texttt{open\_container(container)} 动作的模拟器不会在该房间生成对象——即 KG 防止规划器在语义不可能的位置"幻想"对象存在。
+
+\textbf{角色 4：修复引擎（Repair Engine）}。详见第~\ref{subsec:repair}节。
+
+\subsection{D-步骤执行（PDDL 规划）}
+
+对于标注为 $\Dtag$ 的任务步骤，KGAdaptAgent 调用 PDDL 规划器（fast-downward\cite{fastdownward}）生成确定性动作序列：
+
+\begin{enumerate}
+  \item 从 $\KG$ 中提取目标对象的位置节点（边权重最高的父节点）；
+  \item 构建 PDDL 问题实例（初始状态 + 目标条件）；
+  \item 调用 fast-downward 求解，获得动作序列；
+  \item 在环境中依次执行动作序列。
+\end{enumerate}
+
+若 KG 中找不到对象位置（无满足 $\phi > \theta_{\Dtag}$ 的父节点），$\Dtag$ 步骤直接返回失败，触发降级至 $\Utag$ 并进入 POMCP 搜索。
+
+\subsection{U-步骤执行（POMCP + 房间搜索）}
+
+U-步骤执行分为两个层次：外层房间级搜索与内层锚点级 POMCP。
+
+\textbf{外层：LLM 引导房间搜索}。当目标对象位置未知时，机器人需遍历房间直至发现候选锚点（容器或表面）。房间访问顺序由 LLM 语义先验决定：
+\begin{equation}
+  P(\text{room}_k) \propto \frac{Z_{\text{LLM}}(k)}{k^\alpha}, \quad Z_{\text{LLM}}(k) = \text{LLM rank score for room } k
+\end{equation}
+采用 Zipf 分布（$\alpha=1.0$）对 LLM 排序赋权，确保语义相关房间优先探索。当 $\text{llm\_client}=\text{None}$ 时（No-LLM 基准），退化为均匀随机顺序。
+
+每进入一个房间，机器人扫描 16 个预定义观测位置，通过 EPoG 场景图收集可见对象。若在当前房间发现目标对象类别的锚点（如抽屉、橱柜），则触发内层 POMCP 规划。
+
+\textbf{内层：残差锚点 MOMDP}。发现锚点后，问题降维为\textbf{残差锚点 MOMDP}（Residual Anchor MOMDP）：
+\begin{equation}
+  \mathcal{M}_{\text{anchor}} = \langle S_{\text{local}}, \{\texttt{inspect}, \texttt{open\_container}, \texttt{abort}\}, T_{\KG}, \Omega, R_{\text{local}}, \gamma \rangle
+\end{equation}
+状态 $S_{\text{local}}$ 仅包含锚点集合中各容器的"含有目标对象"二值变量，大幅降低了状态空间。POMCP 在此 MOMDP 上规划，信念粒子由 KG 边权重初始化，动作由 KG 角色 2 剪枝。
+
+\subsection{KG 修复引擎}
+\label{subsec:repair}
+
+修复引擎（KGRepairEngine）在步骤执行失败后触发，执行三步修复流程：
+
+\textbf{步骤 1：失败诊断}。分析失败原因：（a）对象不在预期位置（KG 权重虚高）；（b）PDDL 规划失败（前提条件未满足）；（c）POMCP 超时（搜索空间过大）。
+
+\textbf{步骤 2：KG 更新}。根据诊断结果修正 KG 边权重：将失败路径上的边权重衰减（$\phi \leftarrow \phi \cdot \delta_{\text{decay}}$，$\delta_{\text{decay}} = 0.5$），若执行过程中发现对象的真实位置，则添加高权重边（$\phi = 0.95$）。
+
+\textbf{步骤 3：信念重置}。根据更新后的 KG 重新初始化 POMCP 粒子分布，丢弃失效粒子。随后，确定性标注器对失败步骤重新标注，执行层重新规划。
+
+\begin{algorithm}
+\caption{KGAdaptAgent 主循环}
+\label{alg:agent}
+\begin{algorithmic}[1]
+\REQUIRE 任务 $\mathcal{T}$，初始 KG $\KG_0$
+\ENSURE 任务完成或失败报告
+\STATE $\mathcal{G}_{\text{task}} \leftarrow$ CertaintyTagger.annotate($\mathcal{T}$, $\KG_0$)
+\FOR{每个步骤 $\tau \in \mathcal{G}_{\text{task}}$（按依赖顺序）}
+  \IF{$\tau.\text{tag} = \Dtag$}
+    \STATE $\text{result} \leftarrow$ run\_d\_step($\tau$, $\KG$)
+  \ELSE
+    \STATE $\text{result} \leftarrow$ run\_u\_step($\tau$, $\KG$)
+  \ENDIF
+  \IF{$\text{result} = \text{success}$}
+    \STATE $\KG \leftarrow$ update\_kg($\KG$, $\tau$, obs) \hfill // 增强成功边
+    \STATE SystemValidator.recalibrate($\tau$) \hfill // U→D 升级检查
+  \ELSE
+    \STATE $\KG \leftarrow$ RepairEngine.diagnose\_and\_repair($\KG$, $\tau$)
+    \STATE $\mathcal{G}_{\text{task}} \leftarrow$ re-annotate affected steps
+  \ENDIF
+\ENDFOR
+\end{algorithmic}
+\end{algorithm}

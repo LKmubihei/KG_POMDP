@@ -86,8 +86,8 @@ def main() -> None:
         help="Use LLM to decompose this natural-language goal (open-world mode)",
     )
     parser.add_argument(
-        "--model", default="gpt-4o",
-        help="LLM model name (default: gpt-4o)",
+        "--model", default="gpt-5",
+        help="LLM model name (default: gpt-5)",
     )
     args = parser.parse_args()
 
@@ -122,4 +122,3 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
-

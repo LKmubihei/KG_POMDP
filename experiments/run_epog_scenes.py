@@ -82,6 +82,7 @@ def _build_task_graph(relations: List[tuple], kg: Any, theta: float = 0.8) -> An
             id=f"step_{i}_{rel_type}_{child_id}_to_{parent_id}",
             goal_conditions=[goal_cond],
             tag=tag,
+            route_policy="auto",
         )
         steps.append(step)
     return TaskGraph(steps=steps)
@@ -106,7 +107,11 @@ def _build_schema() -> Any:
 # ---------------------------------------------------------------------------
 
 def run_scene(task_dir: str, scene_id: int,
-              decompose_goal: str | None = None) -> Dict[str, Any]:
+              decompose_goal: str | None = None,
+              use_detic: bool = False,
+              detic_score_thresh: float = 0.15,
+              llm_client: Any = None,
+              llm_model: str = "gpt-5") -> Dict[str, Any]:
     """Run KG-ADAPT on a single scene and return metrics.
 
     Args:
@@ -118,7 +123,12 @@ def run_scene(task_dir: str, scene_id: int,
     from kg_adapt.agent import KGAdaptAgent
     from kg_adapt.env.ai2thor_env import AI2THOREnv
 
-    env = AI2THOREnv(file_dir=task_dir, scene_id=scene_id)
+    env = AI2THOREnv(
+        file_dir=task_dir,
+        scene_id=scene_id,
+        use_detic=use_detic,
+        detic_score_thresh=detic_score_thresh,
+    )
     try:
         env.reset()
         kg = env.get_initial_kg()
@@ -144,20 +154,17 @@ def run_scene(task_dir: str, scene_id: int,
         # --- Decide execution path ---
         if decompose_goal:
             # Open-world path: LLM decomposes natural-language goal
-            api_key = os.environ.get("OPENAI_API_KEY")
-            if not api_key:
-                logger.error("--decompose requires OPENAI_API_KEY to be set")
+            if llm_client is None:
+                logger.error("--decompose requires a configured LLM client")
                 return {"scene_id": scene_id, "success": False,
-                        "outer_steps": 0, "error": "no OPENAI_API_KEY"}
-            from openai import OpenAI
-            llm_client = OpenAI(api_key=api_key)
+                        "outer_steps": 0, "error": "no llm client"}
             agent = KGAdaptAgent(
                 schema=schema,
                 kg=kg,
                 max_outer_steps=50,
                 max_inner_steps=20,
                 llm_client=llm_client,
-                llm_model=os.environ.get("OPENAI_MODEL", "gpt-4o"),
+                llm_model=llm_model,
             )
             t0 = time.time()
             result = agent.decompose_and_run(decompose_goal, env)
@@ -166,22 +173,27 @@ def run_scene(task_dir: str, scene_id: int,
         else:
             # Classic path: TaskGraph from EPoG goal relations
             task_graph = _build_task_graph(relations, kg)
-            n_d = sum(1 for s in task_graph.steps if s.label == "D")
-            n_u = sum(1 for s in task_graph.steps if s.label == "U")
-            logger.info("Scene %d: %d D-steps (PDDL), %d U-steps (POMCP)", scene_id, n_d, n_u)
-
             agent = KGAdaptAgent(
                 schema=schema,
                 kg=kg,
                 max_outer_steps=50,
                 max_inner_steps=20,
-                llm_client=None,
+                llm_client=llm_client,
+                llm_model=llm_model if llm_client else "none",
             )
+            if llm_client is not None:
+                agent.annotate_task(os.path.basename(task_dir), task_graph)
+            route_counts = agent.preview_routes(task_graph)
+            n_d = route_counts["direct"]
+            n_u = route_counts["search"]
+            logger.info("Scene %d: %d direct steps, %d search steps", scene_id, n_d, n_u)
             t0 = time.time()
             result = agent.run(task_graph, env)
             elapsed = time.time() - t0
-            result["n_d_steps"] = n_d
-            result["n_u_steps"] = n_u
+            result["n_d_steps"] = result.get("n_direct_steps", n_d)
+            result["n_u_steps"] = result.get("n_search_steps", n_u)
+            result["n_d_steps_initial"] = n_d
+            result["n_u_steps_initial"] = n_u
             result["mode"] = "classic"
 
         result["scene_id"] = scene_id
@@ -203,6 +215,13 @@ def main() -> None:
     parser.add_argument("--task", default="prepare_breakfast")
     parser.add_argument("--num-scenes", type=int, default=3)
     parser.add_argument("--data-dir", default="data/task")
+    parser.add_argument("--use-detic", action="store_true",
+                        help="Use Detic visual confidence instead of oracle visibility")
+    parser.add_argument("--detic-score-thresh", type=float, default=0.15)
+    parser.add_argument("--real-llm", action="store_true",
+                        help="Use a real OpenAI-compatible LLM client for classic/decompose modes")
+    parser.add_argument("--llm-model", default="gpt-5",
+                        help="LLM model name for --real-llm (default: gpt-5)")
     parser.add_argument(
         "--decompose", metavar="GOAL",
         help="Use LLM to decompose this natural-language goal (requires OPENAI_API_KEY)",
@@ -229,10 +248,29 @@ def main() -> None:
     scene_ids = scene_ids[: args.num_scenes]
     logger.info("Evaluating task='%s' on scenes: %s", args.task, scene_ids)
 
+    llm_client = None
+    llm_model = args.llm_model
+    if args.real_llm:
+        from openai import OpenAI
+        base_url = os.environ.get("OPENAI_BASE_URL", "https://toapis.com/v1")
+        api_key = os.environ.get("DEEPSEEK_API_KEY") or os.environ.get("OPENAI_API_KEY")
+        if not api_key:
+            logger.error("--real-llm requires DEEPSEEK_API_KEY or OPENAI_API_KEY")
+            sys.exit(1)
+        llm_client = OpenAI(api_key=api_key, base_url=base_url)
+
     results = []
     for scene_id in scene_ids:
         try:
-            r = run_scene(task_dir, scene_id, decompose_goal=args.decompose)
+            r = run_scene(
+                task_dir,
+                scene_id,
+                decompose_goal=args.decompose,
+                use_detic=args.use_detic,
+                detic_score_thresh=args.detic_score_thresh,
+                llm_client=llm_client,
+                llm_model=llm_model,
+            )
         except Exception as e:
             logger.exception("Scene %d failed: %s", scene_id, e)
             r = {"scene_id": scene_id, "success": False, "outer_steps": 0, "error": str(e)}

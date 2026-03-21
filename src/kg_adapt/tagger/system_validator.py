@@ -13,8 +13,20 @@ __all__ = ["SystemValidator"]
 class SystemValidator:
     """Layer 3: System validation and dynamic relabeling.
 
-    Uses execution history (success rates, observation KL divergence)
-    to recalibrate certainty scores and trigger D→U or U→D relabeling.
+    Uses execution history to recalibrate certainty scores and trigger
+    D→U or U→D relabeling.
+
+    In production, recalibration is driven by:
+      - success_rate: empirical per-predicate execution success rate (primary signal)
+      - obs_kl: observation KL divergence (available when caller provides it;
+                defaults to 0.0 if not supplied — effectively disabled)
+
+    The combined certainty formula is:
+      certainty = alpha * llm_certainty + beta * success_rate + gamma * (1 - obs_kl_norm)
+
+    Note: obs_kl is not automatically computed from observations in the current
+    implementation. Callers must supply it explicitly via record_execution().
+    The primary recalibration signal in production is success_rate (beta=0.5).
     """
 
     def __init__(
@@ -59,12 +71,20 @@ class SystemValidator:
         return sum(kl_hist) / len(kl_hist)
 
     def recalibrate(self, tag: PredicateTag,
-                     llm_certainty: Optional[float] = None) -> PredicateTag:
-        """Recalibrate a PredicateTag using execution history.
+                     llm_certainty: Optional[float] = None,
+                     staleness: float = 1.0,
+                     grounded_key: Optional[str] = None) -> PredicateTag:
+        """Recalibrate a PredicateTag using execution history and staleness.
 
         Args:
             tag: The PredicateTag to recalibrate (mutated in place)
             llm_certainty: LLM-provided certainty override. If None, uses tag.certainty.
+            staleness: Temporal staleness factor in [0,1] from KG.staleness().
+                       1.0 = fresh (no decay), 0.0 = completely stale.
+            grounded_key: Grounded step key (e.g. "on(68,54)") for per-step history lookup.
+                          If provided, takes priority over tag.name for history lookup.
+                          This ensures grounded-step history is actually consumed, not
+                          pooled by predicate type.
 
         Returns:
             The updated tag (same object, mutated).
@@ -77,8 +97,10 @@ class SystemValidator:
             return tag
 
         certainty_llm = llm_certainty if llm_certainty is not None else tag.certainty
-        success_rate = self.get_success_rate(tag.name)
-        obs_kl = self.get_mean_kl(tag.name)
+        # Use grounded_key for history lookup if provided, else fall back to predicate name
+        history_key = grounded_key if grounded_key is not None else tag.name
+        success_rate = self.get_success_rate(history_key)
+        obs_kl = self.get_mean_kl(history_key)
 
         tag.update(
             alpha=self.alpha,
@@ -87,6 +109,7 @@ class SystemValidator:
             certainty_llm=certainty_llm,
             success_rate=success_rate,
             obs_kl=obs_kl,
+            staleness=staleness,
         )
 
         old_label = "D" if certainty_llm >= self.theta else "U"

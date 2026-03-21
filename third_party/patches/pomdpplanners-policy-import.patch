@@ -1,0 +1,25 @@
+diff --git a/POMDPPlanners/core/policy.py b/POMDPPlanners/core/policy.py
+index 5facc2e..b2016aa 100644
+--- a/POMDPPlanners/core/policy.py
++++ b/POMDPPlanners/core/policy.py
+@@ -24,7 +24,10 @@ from pathlib import Path
+ from typing import TYPE_CHECKING, Any, Callable, Dict, List, NamedTuple, Optional, Tuple, Union
+ 
+ import numpy as np
+-import pkg_resources
++try:
++    import pkg_resources
++except ImportError:
++    pkg_resources = None  # type: ignore[assignment]
+ 
+ from POMDPPlanners.utils.config_to_id import config_to_id, NumpyEncoder
+ from POMDPPlanners.utils.logger import get_logger
+@@ -250,6 +253,8 @@ def _get_package_version() -> str:
+         Package version string or "unknown"
+     """
+     try:
++        if pkg_resources is None:
++            return "unknown"
+         return pkg_resources.get_distribution("POMDPPlanners").version
+     except Exception:  # pylint: disable=broad-exception-caught
+         # Catch all exceptions to ensure function always returns a version string

@@ -1,0 +1,272 @@
+[
+  {
+    "strategy": "pomcp",
+    "task": "prepare_breakfast",
+    "scene_id": 4,
+    "obj_id": "68",
+    "obj_category": "Apple",
+    "found": true,
+    "rooms_visited": 1,
+    "elapsed_s": 8.623
+  },
+  {
+    "strategy": "pomcp",
+    "task": "prepare_breakfast",
+    "scene_id": 4,
+    "obj_id": "44",
+    "obj_category": "Fork",
+    "found": false,
+    "rooms_visited": 4,
+    "elapsed_s": 23.21
+  },
+  {
+    "strategy": "pomcp",
+    "task": "prepare_breakfast",
+    "scene_id": 4,
+    "obj_id": "54",
+    "obj_category": "Plate",
+    "found": false,
+    "rooms_visited": 4,
+    "elapsed_s": 21.04
+  },
+  {
+    "strategy": "greedy",
+    "task": "prepare_breakfast",
+    "scene_id": 4,
+    "obj_id": "68",
+    "obj_category": "Apple",
+    "found": true,
+    "rooms_visited": 1,
+    "elapsed_s": 4.538
+  },
+  {
+    "strategy": "greedy",
+    "task": "prepare_breakfast",
+    "scene_id": 4,
+    "obj_id": "44",
+    "obj_category": "Fork",
+    "found": false,
+    "rooms_visited": 4,
+    "elapsed_s": 13.757
+  },
+  {
+    "strategy": "greedy",
+    "task": "prepare_breakfast",
+    "scene_id": 4,
+    "obj_id": "54",
+    "obj_category": "Plate",
+    "found": false,
+    "rooms_visited": 4,
+    "elapsed_s": 13.709
+  },
+  {
+    "strategy": "pomcp",
+    "task": "prepare_breakfast",
+    "scene_id": 69,
+    "obj_id": "47",
+    "obj_category": "Apple",
+    "found": true,
+    "rooms_visited": 1,
+    "elapsed_s": 16.125
+  },
+  {
+    "strategy": "greedy",
+    "task": "prepare_breakfast",
+    "scene_id": 69,
+    "obj_id": "47",
+    "obj_category": "Apple",
+    "found": true,
+    "rooms_visited": 1,
+    "elapsed_s": 4.227
+  },
+  {
+    "strategy": "pomcp",
+    "task": "prepare_breakfast",
+    "scene_id": 134,
+    "obj_id": "62",
+    "obj_category": "Apple",
+    "found": true,
+    "rooms_visited": 1,
+    "elapsed_s": 10.521
+  },
+  {
+    "strategy": "greedy",
+    "task": "prepare_breakfast",
+    "scene_id": 134,
+    "obj_id": "62",
+    "obj_category": "Apple",
+    "found": true,
+    "rooms_visited": 1,
+    "elapsed_s": 4.413
+  },
+  {
+    "strategy": "pomcp",
+    "task": "movie_and_snack_night",
+    "scene_id": 69,
+    "obj_id": "71",
+    "obj_category": "RemoteControl",
+    "found": true,
+    "rooms_visited": 1,
+    "elapsed_s": 10.788
+  },
+  {
+    "strategy": "pomcp",
+    "task": "movie_and_snack_night",
+    "scene_id": 69,
+    "obj_id": "52",
+    "obj_category": "Bread",
+    "found": true,
+    "rooms_visited": 1,
+    "elapsed_s": 11.392
+  },
+  {
+    "strategy": "greedy",
+    "task": "movie_and_snack_night",
+    "scene_id": 69,
+    "obj_id": "71",
+    "obj_category": "RemoteControl",
+    "found": true,
+    "rooms_visited": 1,
+    "elapsed_s": 3.865
+  },
+  {
+    "strategy": "greedy",
+    "task": "movie_and_snack_night",
+    "scene_id": 69,
+    "obj_id": "52",
+    "obj_category": "Bread",
+    "found": true,
+    "rooms_visited": 1,
+    "elapsed_s": 4.064
+  },
+  {
+    "strategy": "pomcp",
+    "task": "movie_and_snack_night",
+    "scene_id": 134,
+    "obj_id": "84",
+    "obj_category": "RemoteControl",
+    "found": true,
+    "rooms_visited": 4,
+    "elapsed_s": 21.506
+  },
+  {
+    "strategy": "greedy",
+    "task": "movie_and_snack_night",
+    "scene_id": 134,
+    "obj_id": "84",
+    "obj_category": "RemoteControl",
+    "found": true,
+    "rooms_visited": 1,
+    "elapsed_s": 4.346
+  },
+  {
+    "strategy": "pomcp",
+    "task": "movie_and_snack_night",
+    "scene_id": 86,
+    "obj_id": "62",
+    "obj_category": "RemoteControl",
+    "found": true,
+    "rooms_visited": 1,
+    "elapsed_s": 11.103
+  },
+  {
+    "strategy": "pomcp",
+    "task": "movie_and_snack_night",
+    "scene_id": 86,
+    "obj_id": "46",
+    "obj_category": "Bread",
+    "found": true,
+    "rooms_visited": 1,
+    "elapsed_s": 9.306
+  },
+  {
+    "strategy": "greedy",
+    "task": "movie_and_snack_night",
+    "scene_id": 86,
+    "obj_id": "62",
+    "obj_category": "RemoteControl",
+    "found": true,
+    "rooms_visited": 4,
+    "elapsed_s": 11.898
+  },
+  {
+    "strategy": "pomcp",
+    "task": "working_in_bedroom",
+    "scene_id": 377,
+    "obj_id": "69",
+    "obj_category": "Laptop",
+    "found": true,
+    "rooms_visited": 3,
+    "elapsed_s": 17.981
+  },
+  {
+    "strategy": "greedy",
+    "task": "working_in_bedroom",
+    "scene_id": 377,
+    "obj_id": "69",
+    "obj_category": "Laptop",
+    "found": true,
+    "rooms_visited": 1,
+    "elapsed_s": 3.136
+  },
+  {
+    "strategy": "pomcp",
+    "task": "working_in_bedroom",
+    "scene_id": 524,
+    "obj_id": "8",
+    "obj_category": "AlarmClock",
+    "found": false,
+    "rooms_visited": 4,
+    "elapsed_s": 21.984
+  },
+  {
+    "strategy": "greedy",
+    "task": "working_in_bedroom",
+    "scene_id": 524,
+    "obj_id": "8",
+    "obj_category": "AlarmClock",
+    "found": false,
+    "rooms_visited": 4,
+    "elapsed_s": 17.743
+  },
+  {
+    "strategy": "pomcp",
+    "task": "working_in_bedroom",
+    "scene_id": 615,
+    "obj_id": "10",
+    "obj_category": "AlarmClock",
+    "found": true,
+    "rooms_visited": 2,
+    "elapsed_s": 13.538
+  },
+  {
+    "strategy": "pomcp",
+    "task": "working_in_bedroom",
+    "scene_id": 615,
+    "obj_id": "82",
+    "obj_category": "Laptop",
+    "found": true,
+    "rooms_visited": 1,
+    "elapsed_s": 11.981
+  },
+  {
+    "strategy": "greedy",
+    "task": "working_in_bedroom",
+    "scene_id": 615,
+    "obj_id": "10",
+    "obj_category": "AlarmClock",
+    "found": true,
+    "rooms_visited": 1,
+    "elapsed_s": 3.747
+  },
+  {
+    "strategy": "greedy",
+    "task": "working_in_bedroom",
+    "scene_id": 615,
+    "obj_id": "82",
+    "obj_category": "Laptop",
+    "found": true,
+    "rooms_visited": 1,
+    "elapsed_s": 4.338
+  }
+]

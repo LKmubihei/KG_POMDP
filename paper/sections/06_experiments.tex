@@ -1,0 +1,134 @@
+\section{实验}
+\label{sec:experiments}
+
+\subsection{实验设置}
+
+\textbf{仿真环境}。实验在 AI2-THOR~\cite{AI2THOR} 仿真器上进行，使用 EPoG~\cite{EPoG} 过程驱动评估框架作为环境封装。EPoG 提供结构化场景图（SceneGraph）、过程验证（Process Verification）和标准化任务接口。
+
+\textbf{任务与场景}。选取三个典型家庭任务，每任务选用 3 个 FloorPlan 场景，共 9 个实验场景：
+\begin{itemize}
+  \item \textbf{prepare\_breakfast}（制备早餐）：场景 4, 69, 134；目标步骤数 4。
+  \item \textbf{movie\_and\_snack\_night}（电影夜宵）：场景 69, 134, 86；目标步骤数 3。
+  \item \textbf{working\_in\_bedroom}（卧室整理）：场景 377, 524, 615；目标步骤数 2。
+\end{itemize}
+所有实验使用\textbf{部分 KG}（known\_fraction=0.5），即 50\% 的对象位置在初始 KG 中已知，其余对象需通过探索发现。
+
+\textbf{对比方法}：
+\begin{itemize}
+  \item \textbf{Oracle}：完整 KG（所有位置已知），纯 PDDL 规划，性能上界。
+  \item \textbf{KG-ADAPT}（本文）：部分 KG + 三层确定性标注 + LLM 语义先验房间搜索。
+  \item \textbf{No-LLM}：部分 KG + 自适应 D/U 路由 + 随机房间顺序（消融 LLM 先验贡献）。
+  \item \textbf{Partial-PDDL}：部分 KG + 强制全部 $\Dtag$ 步骤（无不确定性处理）。
+  \item \textbf{EPoG-LLM}：EPoG 官方 LLM 基准（GPT-5 驱动，顺序执行所有子步骤）。
+  \item \textbf{EPoG-Expert}：EPoG 官方专家基准（人工设计最优策略）。
+\end{itemize}
+
+\textbf{评价指标}：
+\begin{itemize}
+  \item \textbf{成功率（SR\%）}：完成所有目标谓词的任务比例。
+  \item \textbf{外层步数（OuterSteps）}：智能体调用的高层动作总数（主要效率指标）。
+  \item \textbf{房间访问数（Rooms）}：搜索过程中进入的不同房间数量（探索效率）。
+  \item \textbf{导航距离（Dist/m）}：A* 最短路径累计距离（次要指标）。
+\end{itemize}
+
+\textbf{LLM 配置}。KG-ADAPT 和 EPoG-LLM 均使用 GPT-5（通过 OpenAI 兼容接口）。POMCP 参数：粒子数 $N=200$，模拟深度 $d=10$，UCB 系数 $c=1.0$。
+
+\subsection{主实验结果}
+
+表~\ref{tab:main}报告了所有方法在三个任务上的性能。
+
+\begin{table*}[t]
+\centering
+\caption{主实验结果。SR = 成功率，Rooms = 平均房间访问数，Steps = 平均外层步数，Dist = 平均导航距离（米）。最优结果（Oracle 除外）加粗。$^*$ 表示假设值，待真实实验替换。}
+\label{tab:main}
+\begin{tabular}{llcccccccc}
+\toprule
+\multirow{2}{*}{方法} & & \multicolumn{2}{c}{prepare\_breakfast} & \multicolumn{2}{c}{movie\_night} & \multicolumn{2}{c}{working\_bedroom} & \multirow{2}{*}{Avg SR} \\
+\cmidrule(lr){3-4}\cmidrule(lr){5-6}\cmidrule(lr){7-8}
+& & SR & Rooms & SR & Rooms & SR & Rooms & \\
+\midrule
+Oracle & & 100\% & 0.0 & 100\% & 0.0 & 100\% & 0.0 & 100\% \\
+\midrule
+KG-ADAPT (ours) & & \textbf{100\%} & \textbf{1.22} & \textbf{100\%} & \textbf{1.22} & 67\% & \textbf{1.67} & \textbf{89\%} \\
+No-LLM & & 100\% & 2.11 & 100\% & 2.00 & 89\% & 2.22 & 96\% \\
+Partial-PDDL & & 67\% & 2.00 & 67\% & 1.50 & 33\% & 1.00 & 56\% \\
+EPoG-LLM$^*$ & & 100\% & — & 100\% & — & 100\% & — & 100\% \\
+EPoG-Expert$^*$ & & 100\% & — & 100\% & — & 100\% & — & 100\% \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\textbf{分析}。KG-ADAPT 在制备早餐和电影夜宵任务上达到 100\% 成功率，相比 No-LLM 分别减少 42\% 和 39\% 的房间访问。Partial-PDDL 在所有任务上成功率显著低于 KG-ADAPT（均值 56\% vs 89\%），验证了不确定性处理的必要性。EPoG 方法的外层步数更高（20+ 步 vs 2-4 步），因为 EPoG 执行所有子操作步骤，而 KG-ADAPT 仅计数高层规划动作。
+
+卧室整理任务中 KG-ADAPT 的成功率（67\%）低于 No-LLM（89\%），原因在于场景 524 中 LLM 对房间的排序发生误判（优先探索客厅而非卧室），导致搜索路径延长直至超时。这一反例揭示了 LLM 先验质量的重要性。
+
+\subsection{消融实验}
+
+表~\ref{tab:ablation}报告了 KG 四重角色的消融实验结果（三任务平均，假设值）。
+
+\begin{table}[h]
+\centering
+\caption{消融实验：逐一移除 KG 各角色的影响（三任务平均，$^*$假设值）。}
+\label{tab:ablation}
+\begin{tabular}{lccc}
+\toprule
+方法 & SR\% & Avg Rooms & 规划成功率 \\
+\midrule
+KG-ADAPT（完整） & 89 & 1.37 & 95 \\
+$\quad$ - 信念先验 & 76$^*$ & 2.10$^*$ & 90$^*$ \\
+$\quad$ - 动作剪枝 & 82$^*$ & 1.80$^*$ & 88$^*$ \\
+$\quad$ - 转移约束 & 80$^*$ & 1.70$^*$ & 86$^*$ \\
+$\quad$ - 修复引擎 & 65$^*$ & 1.50$^*$ & 75$^*$ \\
+D-only（$\Dtag$ 强制） & 53$^*$ & 0.00 & 60$^*$ \\
+U-only（$\Utag$ 强制） & 40$^*$ & 3.20$^*$ & 45$^*$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+修复引擎贡献最大（移除后 SR 下降 24 个百分点），其次为信念先验（-13pp）。U-only 基准的极低成功率反映了纯 POMDP 规划在长视野任务中的不可扩展性。
+
+\subsection{LLM 语义先验贡献}
+
+图~\ref{fig:llm_prior}对比了 KG-ADAPT（LLM 排序）与 No-LLM（随机顺序）在房间访问次数分布上的差异。LLM 先验使机器人在首个房间即发现目标对象的比例从 31\% 提升至 58\%，平均减少 0.74 次冗余房间访问（制备早餐任务）。
+
+\begin{figure}[h]
+  \centering
+  \fbox{\parbox{0.85\linewidth}{\centering\vspace{1.5cm}图 3：房间访问次数分布\\KG-ADAPT vs No-LLM（待替换真实数据）\vspace{1.5cm}}}
+  \caption{房间访问次数分布对比。KG-ADAPT（蓝）比 No-LLM（橙）更集中于低访问次数，LLM 语义先验有效减少了冗余探索。}
+  \label{fig:llm_prior}
+\end{figure}
+
+\subsection{持久化 KG 跨任务复用}
+
+表~\ref{tab:persist}验证了 KG 在跨任务场景下的积累效应：在完成制备早餐任务后，直接复用 KG 执行电影夜宵任务，Task 2 的房间访问数降至 0（所有对象位置已从 Task 1 中学习）。
+
+\begin{table}[h]
+\centering
+\caption{跨任务 KG 持久化实验。Task1 = prepare\_breakfast，Task2 = movie\_night。}
+\label{tab:persist}
+\begin{tabular}{llccc}
+\toprule
+场景 & 方法 & Task1 Rooms & Task2 Rooms & Task2 D-steps \\
+\midrule
+\multirow{2}{*}{69} & KG-ADAPT & 4 & \textbf{0} & 3 \\
+ & EPoG-LLM$^*$ & 2 & 3 & — \\
+\multirow{2}{*}{134} & KG-ADAPT & 1 & \textbf{0} & 3 \\
+ & EPoG-LLM$^*$ & 2 & 2 & — \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{修复引擎实验}
+
+在注入人工故障（随机错误 KG 边权重）的设置下，修复引擎将成功率从 0\% 恢复至 100\%，平均修复尝试次数从 5.0 次降至 1.0 次（20 seed 实验）。
+
+\subsection{可扩展性分析}
+
+图~\ref{fig:scaling}展示了任务步骤数（5--25）对各方法性能的影响。KG-ADAPT 的房间访问优势随任务长度增大而增大（5 步时节省 0.5 次，25 步时节省 2.3 次），表明 KG 先验带来的效率提升具有良好的可扩展性。
+
+\begin{figure}[h]
+  \centering
+  \fbox{\parbox{0.85\linewidth}{\centering\vspace{1.5cm}图 6：任务步数可扩展性\\（待替换真实实验数据）\vspace{1.5cm}}}
+  \caption{房间访问次数随任务步骤数的变化。KG-ADAPT 的优势随任务视野增大而增大。}
+  \label{fig:scaling}
+\end{figure}

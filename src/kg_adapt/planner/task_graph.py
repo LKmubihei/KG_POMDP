@@ -13,6 +13,7 @@ class TaskStep:
     id: str
     goal_conditions: List[str]
     tag: PredicateTag
+    route_policy: Literal["auto", "direct", "search"] = "auto"
     status: Literal["pending", "done", "failed"] = "pending"
 
     @property

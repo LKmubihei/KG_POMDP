@@ -1,0 +1,66 @@
+\section{问题定义与系统概览}
+\label{sec:problem}
+
+\subsection{问题形式化}
+
+\textbf{家庭任务规划}。给定目标任务 $\mathcal{T}$（自然语言描述或 PDDL 目标条件），机器人在部分可观测环境 $\mathcal{E}$ 中执行动作序列 $\pi = (a_1, a_2, \ldots, a_H)$，$H$ 为任务视野。环境真实状态 $s \in \mathcal{S}$ 包括所有对象的位置与属性；机器人只能获得局部观测 $o \in \mathcal{O}$。
+
+\textbf{统一规划 POMDP}。整个任务规划构成一个 POMDP $\mathcal{M} = \langle \mathcal{S}, \mathcal{A}, T, \mathcal{O}, \Omega, R, \gamma \rangle$，其中：
+\begin{itemize}
+  \item 状态 $s = (s_{\text{obj}}, s_{\text{robot}}, s_{\KG})$：对象位置/属性、机器人姿态、KG 边权重向量三元组。KG 权重作为状态的显式组成部分，使 KG 更新成为 POMDP 状态转移的一部分而非外部启发式。
+  \item 动作 $a \in \mathcal{A} = \mathcal{A}_{\Dtag} \cup \mathcal{A}_{\Utag}$：$\Dtag$ 动作为 PDDL 高层算子（确定性语义），$\Utag$ 动作为 POMCP 基本动作（\texttt{inspect}、\texttt{navigate}、\texttt{open\_container}）。
+  \item 转移 $T(s'|s,a)$：对 $\Dtag$ 动作退化为确定性函数（若前提满足），对 $\Utag$ 动作为随机转移（由 KG 边权重约束的分布）。
+  \item 观测 $\Omega(o|s',a)$：摄像机可见对象列表，不泄露隐藏对象。
+  \item 奖励 $R(s,a) = R_{\text{goal}}(s) - c_{\text{nav}}(a) - c_{\text{search}}(a)$：任务完成奖励减去导航成本和搜索步数惩罚。
+\end{itemize}
+
+\textbf{多目标优化目标}。与纯粹最大化成功率（SR）不同，KG-ADAPT 优化如下效用函数：
+\begin{equation}
+  \mathcal{U}(\pi) = \underbrace{\text{SR}(\pi)}_{\text{任务完成}} - \lambda_1 \cdot \underbrace{\text{Rooms}(\pi)}_{\text{探索成本}} - \lambda_2 \cdot \underbrace{\text{Steps}(\pi)}_{\text{规划步数}}
+  \label{eq:utility}
+\end{equation}
+其中 $\lambda_1=0.15, \lambda_2=0.05$（通过留一交叉验证确定）。这一目标函数解释了为何在某些场景 KG-ADAPT 的 SR 低于 No-LLM 但总效用更高——LLM 语义先验在降低探索成本上的贡献超过偶发的 SR 损失。
+
+\textbf{挑战}。直接对 $\mathcal{M}$ 求解的计算复杂度随对象数指数增长。关键洞察：若能识别高确定性子目标并将其从不确定性搜索空间中解耦，则有效状态空间大幅缩减。
+
+\subsection{知识图谱定义与形式语义}
+
+\textbf{定义 1（知识图谱 $\KG$）}。KG 是带权有向图 $\KG = (V, E, \phi, \rho)$，其中：
+\begin{itemize}
+  \item $V$ 为实体节点集（对象实例、房间、容器），节点类型 $\tau(v) \in \{\text{object}, \text{room}, \text{container}\}$；
+  \item $E \subseteq V \times R_{\text{rel}} \times V$ 为带关系类型的三元组边（\texttt{on}, \texttt{in}, \texttt{near}, \texttt{part\_of}）；
+  \item $\phi: E \to [0,1]$ 为确定性权重，表示空间关系的置信度，满足 $\phi(u,r,v) = 1 - H(P(\text{loc}(u)=v))$（即位置分布熵的补）；
+  \item $\rho: V \to \mathbb{N}$ 为节点被成功导航验证的次数（可信度计数）。
+\end{itemize}
+
+\textbf{KG 更新语义}。KG 不是静态缓存，而是随执行动态更新的知识库，遵循以下规则：
+\begin{itemize}
+  \item \textbf{正向更新}：成功执行 $a$ 后，若观测 $o$ 确认对象 $u$ 在位置 $v$，则 $\phi(u, \texttt{in}, v) \leftarrow \min(1.0,\ \phi + \Delta^+)$，$\rho(u) \leftarrow \rho(u)+1$。
+  \item \textbf{负向更新}：若观测否定 $u$ 在 $v$，则 $\phi(u, \texttt{in}, v) \leftarrow \phi \cdot \delta^-$（$\delta^- = 0.5$），并将置信度分配给其他候选位置（Dempster-Shafer 归一化）。
+  \item \textbf{一致性维护}：对每个对象 $u$，约束 $\sum_{v} \phi(u, \texttt{in}, v) \leq 1.0$（互斥位置约束），防止权重累积矛盾。
+\end{itemize}
+
+\textbf{KG 作为信念状态的充分统计量}。在 KG-ADAPT 中，信念 $b_t$ 由 KG 当前状态 $\KG_t$ 充分表示：信念更新等价于 KG 权重更新。这与粒子滤波器中显式粒子集的关系由以下命题建立：
+
+\textbf{命题 1}（KG 诱导粒子分布）。给定 KG $\KG_t$，对象 $u$ 位于位置 $v$ 的粒子先验为 $P_0(s: u \mapsto v) = \phi_t(u, \texttt{in}, v) / Z$，其中 $Z$ 为归一化常数。粒子集 $\{s^{(i)}\}_{i=1}^N$ 从此分布采样，保证粒子分布与 KG 置信度一致。
+
+\subsection{确定性标注与任务图}
+
+\textbf{定义 2（任务步骤）}。任务步骤 $\tau = (\text{goal\_pred}, \certainty, \text{tag}, \text{precond})$，其中 goal\_pred 为 PDDL 目标谓词，$\certainty \in [0,1]$ 为确定性分数，tag $\in \{\Dtag, \Utag\}$，precond 为前提谓词集合。
+
+\textbf{定义 3（确定性路由）}。路由函数基于阈值 $\theta_{\Dtag}$：
+\begin{equation}
+  \text{tag}(\tau) = \begin{cases} \Dtag & \text{若 } \certainty(\tau) \geq \theta_{\Dtag} \text{ 且 KG 中存在高置信位置} \\ \Utag & \text{否则} \end{cases}
+\end{equation}
+$\theta_{\Dtag} = 0.7$ 由校准实验确定（见第~\ref{sec:experiments}节阈值敏感性分析）：在 $\theta < 0.6$ 时 $\Utag$ 过多（搜索开销大），$\theta > 0.8$ 时 $\Dtag$ 失败率上升（过于乐观），$\theta = 0.7$ 在两者间取得最优 $\mathcal{U}$ 值。
+
+\subsection{系统架构}
+
+如图~\ref{fig:arch}所示，KG-ADAPT 由三层构成：\textbf{编译层}（任务初始化时标注 D/U 标签）、\textbf{执行层}（按标签路由至对应规划器）、\textbf{反馈层}（执行结果更新 KG 并触发重标）。三层共享同一 KG 实例，确保世界模型在整个任务生命周期内保持一致。
+
+\begin{figure}[t]
+  \centering
+  \fbox{\parbox{0.85\linewidth}{\centering\vspace{2cm}图 1：KG-ADAPT 三层架构图\\（编译层→执行层→反馈层，共享 KG）\\待手动绘制\vspace{2cm}}}
+  \caption{KG-ADAPT 系统架构。编译层将任务谓词标注为 $\Dtag$/$\Utag$；执行层按标签路由至 PDDL 或 POMCP 规划器，两者均以 KG 为信念先验；反馈层通过 KG 修复引擎动态更新世界模型。三层共享同一 KG，实现跨步骤一致的知识管理。}
+  \label{fig:arch}
+\end{figure}

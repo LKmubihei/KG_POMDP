@@ -1,0 +1,1 @@
+{"scene_id": 69, "task_name": "prepare_bath", "include_room": ["Bathroom", "Bedroom"], "exception_nodes": [28]}

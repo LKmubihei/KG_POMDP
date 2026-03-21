@@ -1,0 +1,143 @@
+[
+  {
+    "method": "Oracle",
+    "task": "prepare_breakfast",
+    "scene_id": 4,
+    "completed": true,
+    "outer_steps": 4,
+    "rooms_visited": 0,
+    "n_d_steps": 4,
+    "n_u_steps": 0,
+    "n_goals": 4,
+    "elapsed_s": 1.12,
+    "detic_weights": {
+      "68": 1.0,
+      "58": 1.0,
+      "44": 1.0,
+      "54": 1.0
+    },
+    "error": ""
+  },
+  {
+    "method": "KG-ADAPT+Detic",
+    "task": "prepare_breakfast",
+    "scene_id": 4,
+    "completed": true,
+    "outer_steps": 4,
+    "rooms_visited": 1,
+    "n_d_steps": 0,
+    "n_u_steps": 4,
+    "n_goals": 4,
+    "elapsed_s": 79.48,
+    "detic_weights": {},
+    "error": ""
+  },
+  {
+    "method": "No-Detic",
+    "task": "prepare_breakfast",
+    "scene_id": 4,
+    "completed": false,
+    "outer_steps": 1,
+    "rooms_visited": 4,
+    "n_d_steps": 0,
+    "n_u_steps": 4,
+    "n_goals": 4,
+    "elapsed_s": 14.37,
+    "detic_weights": {},
+    "error": ""
+  },
+  {
+    "method": "Oracle",
+    "task": "prepare_breakfast",
+    "scene_id": 69,
+    "completed": true,
+    "outer_steps": 4,
+    "rooms_visited": 0,
+    "n_d_steps": 4,
+    "n_u_steps": 0,
+    "n_goals": 4,
+    "elapsed_s": 1.05,
+    "detic_weights": {
+      "47": 1.0,
+      "52": 1.0,
+      "56": 1.0,
+      "54": 1.0
+    },
+    "error": ""
+  },
+  {
+    "method": "KG-ADAPT+Detic",
+    "task": "prepare_breakfast",
+    "scene_id": 69,
+    "completed": true,
+    "outer_steps": 4,
+    "rooms_visited": 1,
+    "n_d_steps": 0,
+    "n_u_steps": 4,
+    "n_goals": 4,
+    "elapsed_s": 73.28,
+    "detic_weights": {},
+    "error": ""
+  },
+  {
+    "method": "No-Detic",
+    "task": "prepare_breakfast",
+    "scene_id": 69,
+    "completed": true,
+    "outer_steps": 4,
+    "rooms_visited": 1,
+    "n_d_steps": 0,
+    "n_u_steps": 4,
+    "n_goals": 4,
+    "elapsed_s": 4.4,
+    "detic_weights": {},
+    "error": ""
+  },
+  {
+    "method": "Oracle",
+    "task": "prepare_breakfast",
+    "scene_id": 134,
+    "completed": true,
+    "outer_steps": 4,
+    "rooms_visited": 0,
+    "n_d_steps": 4,
+    "n_u_steps": 0,
+    "n_goals": 4,
+    "elapsed_s": 1.79,
+    "detic_weights": {
+      "62": 1.0,
+      "51": 1.0,
+      "67": 1.0,
+      "54": 1.0
+    },
+    "error": ""
+  },
+  {
+    "method": "KG-ADAPT+Detic",
+    "task": "prepare_breakfast",
+    "scene_id": 134,
+    "completed": true,
+    "outer_steps": 4,
+    "rooms_visited": 1,
+    "n_d_steps": 0,
+    "n_u_steps": 4,
+    "n_goals": 4,
+    "elapsed_s": 74.55,
+    "detic_weights": {},
+    "error": ""
+  },
+  {
+    "method": "No-Detic",
+    "task": "prepare_breakfast",
+    "scene_id": 134,
+    "completed": true,
+    "outer_steps": 4,
+    "rooms_visited": 4,
+    "n_d_steps": 0,
+    "n_u_steps": 4,
+    "n_goals": 4,
+    "elapsed_s": 14.3,
+    "detic_weights": {},
+    "error": ""
+  }
+]

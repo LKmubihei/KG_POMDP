@@ -1,0 +1,28 @@
+\section{相关工作}
+\label{sec:related}
+
+\subsection{机器人任务规划方法}
+
+\textbf{确定性符号规划}。基于 PDDL 的规划器\cite{fastdownward}在完全可观测假设下能高效求解长视野任务，但对初始状态误差极为敏感。Konidaris 等人\cite{Konidaris2018}提出从示范中学习 PDDL 算子，扩展了符号规划的适用范围，但仍依赖确定性世界模型。任务与运动规划（TAMP\cite{TAMP}）结合高层符号规划与低层运动规划，但同样假设对象位置已知。
+
+\textbf{不确定性规划}。POMDP\cite{POMCP}提供了部分可观测环境下的最优决策框架。然而，精确 POMDP 求解的计算复杂度随状态空间指数增长。POMCP\cite{POMCP}通过粒子滤波和 MCTS 近似求解，是目前最实用的在线 POMDP 规划器之一。层次化 POMDP（hPOMDP\cite{hpomdp}）通过分层抽象缓解维度诅咒，启发了本文的两级规划设计。TAMPURA\cite{TAMPURA}将行动方案与抽象信念结合，进一步提升了不确定性规划的可扩展性。
+
+\textbf{混合规划}。少数工作尝试混合确定性与不确定性规划。Duckworth 等人提出按置信度切换规划模式，但缺乏系统性的世界模型支撑。本文通过 KG 作为统一接口，实现了更原则性的自适应路由。
+
+\subsection{知识图谱在具身智能中的应用}
+
+知识图谱在具身导航和操作中展现出广泛潜力。ConceptNet\cite{ConceptNet}和场景图\cite{SceneGraph}被用于对象关系推理。Rana 等人\cite{Sayplan}将知识图谱与 LLM 结合进行任务规划，但未利用 KG 进行信念管理。本文的 KG 四重角色设计（信念先验、动作剪枝、转移约束、修复引擎）在现有工作中尚无先例。
+
+DAVIS\cite{DAVIS}提出通过 KG 内省独白（inner monologue）进行规划失败修复，与本文修复引擎设计在精神上一致，但 DAVIS 专注于纯语言推理，本文将其扩展至结构化信念更新。
+
+\subsection{LLM 辅助机器人规划}
+
+SayCan\cite{SayCan}通过 LLM 语义打分与机器人价值函数结合选择动作，展示了 LLM 在任务规划中的实用性。LLM-MCTS\cite{LLMMCTS}以 LLM 先验引导树搜索，提升了探索效率。EPoG\cite{EPoG}构建了基于 AI2-THOR 的过程驱动评估框架，提供了严格的长视野任务基准。
+
+然而，上述方法均未实现结构化信念更新——LLM 生成的计划在执行失败时缺乏原则性的修复机制。KG-ADAPT 将 LLM 的语义理解（房间排序先验）与 POMCP 的信念更新结合，弥补了这一空白。
+
+\subsection{不确定性量化与自适应规划}
+
+不确定性量化（Uncertainty Quantification\cite{UQ}）在主动学习和安全规划中被广泛研究。在任务规划领域，Kaelbling \& Lozano-P\'{e}rez\cite{KL2013}探讨了在不完整知识下的规划决策。本文的三层确定性标注器将 LLM 估计、执行成功率和观测一致性融合，提供了一种实用的在线不确定性量化方案。
+
+与上述工作的本质区别在于：KG-ADAPT 不仅量化不确定性，还利用量化结果\textit{自适应选择规划模式}，并通过 KG 维持跨步骤的一致世界模型。

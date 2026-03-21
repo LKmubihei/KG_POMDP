@@ -29,7 +29,7 @@ class KGRepairEngine:
 
     def __init__(self, kg: KnowledgeGraph,
                  llm_client: Optional[Any] = None,
-                 llm_model: str = "deepseek-v3.2") -> None:
+                 llm_model: str = "gpt-5") -> None:
         self.kg = kg
         self.llm_client = llm_client
         self.llm_model = llm_model

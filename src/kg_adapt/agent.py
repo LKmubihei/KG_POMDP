@@ -1,6 +1,7 @@
 from __future__ import annotations
 import json
 import logging
+import time
 from typing import Any, Dict, List, Optional, Tuple
 from kg_adapt.kg.graph import KnowledgeGraph
 from kg_adapt.kg.belief_prior import KGBeliefPrior
@@ -8,10 +9,12 @@ from kg_adapt.kg.action_pruner import KGActionPruner
 from kg_adapt.kg.transition_model import KGTransitionModel
 from kg_adapt.kg.repair_engine import KGRepairEngine
 from kg_adapt.planner.task_graph import TaskGraph, TaskStep
-from kg_adapt.planner.pddl_planner import PDDLPlanner
+from kg_adapt.planner.dynamic_pomdp_compiler import DynamicPOMDPCompiler, SearchContext
 from kg_adapt.planner.pomdp_planner import POMDPPlanner, BeliefState
 from kg_adapt.planner.kg_adapt_pomdp import KGAdaptPOMDP
-from kg_adapt.planner.room_search_pomdp import RoomSearchPOMDP
+from kg_adapt.perception.observation_calibrator import ObservationCalibrator
+from kg_adapt.routing.certainty_router import CertaintyRouter, RouteDecision
+from kg_adapt.search.dynamic_search_backend import DynamicSearchBackend
 from kg_adapt.tagger.human_schema import HumanSchema
 from kg_adapt.tagger.system_validator import SystemValidator
 from kg_adapt.tagger.llm_annotator import LLMAnnotator
@@ -21,6 +24,15 @@ from kg_adapt.tagger.predicate_tag import PredicateTag
 logger = logging.getLogger(__name__)
 
 __all__ = ["KGAdaptAgent"]
+
+_ANCHOR_CATEGORIES = {
+    "CounterTop", "DiningTable", "Desk", "Sofa", "Faucet",
+    "Shelf", "Cabinet", "Drawer", "Refrigerator", "Bathtub",
+    "Bed", "Dresser", "SinkBasin", "GarbageCan", "Microwave",
+    "StoveBurner", "CoffeeTable", "SideTable", "Ottoman",
+    "LaundryHamper", "Safe", "Toilet", "Fridge", "TVStand",
+    "Chair", "ArmChair", "Stool", "DogBed", "Box",
+}
 
 
 class KGAdaptAgent:
@@ -40,10 +52,16 @@ class KGAdaptAgent:
         max_outer_steps: int = 200,
         max_inner_steps: int = 50,
         llm_client: Optional[Any] = None,
-        llm_model: str = "deepseek-v3.2",
+        llm_model: str = "gpt-5",
         camera_coverage: float = 0.32,
         pomcp_simulations: int = 200,
         allow_d_to_u_downgrade: bool = True,
+        direct_score_threshold: float = 0.8,
+        direct_margin_threshold: float = 0.15,
+        direct_failure_penalty: float = 0.2,
+        local_search_mode: str = "dynamic",
+        max_search_distance_m: Optional[float] = None,
+        distance_cost_scale: float = 1.0,
     ) -> None:
         self.schema = schema
         self.kg = kg or KnowledgeGraph()
@@ -54,12 +72,32 @@ class KGAdaptAgent:
         self.camera_coverage = camera_coverage
         self.pomcp_simulations = pomcp_simulations
         self.allow_d_to_u_downgrade = allow_d_to_u_downgrade
-        self._pddl = PDDLPlanner()
+        self.direct_score_threshold = direct_score_threshold
+        self.direct_margin_threshold = direct_margin_threshold
+        self.direct_failure_penalty = direct_failure_penalty
+        self.local_search_mode = local_search_mode
+        self.max_search_distance_m = max_search_distance_m
+        self.distance_cost_scale = distance_cost_scale
         self._pomdp = POMDPPlanner()
         self._validator = SystemValidator(schema)
         self._belief_prior = KGBeliefPrior(self.kg)
         self._action_pruner = KGActionPruner(self.kg)
         self._transition = KGTransitionModel(self.kg)
+        self._observation_calibrator = ObservationCalibrator()
+        self._dynamic_compiler = DynamicPOMDPCompiler()
+        self._dynamic_search = DynamicSearchBackend(
+            compiler=self._dynamic_compiler,
+            planner=self._pomdp,
+            calibrator=self._observation_calibrator,
+            n_simulations=pomcp_simulations,
+            max_steps=max_inner_steps,
+        )
+        self._router = CertaintyRouter(
+            self.kg,
+            schema=schema,
+            direct_score_threshold=direct_score_threshold,
+            direct_margin_threshold=direct_margin_threshold,
+        )
         self._repair = KGRepairEngine(self.kg, llm_client=llm_client, llm_model=llm_model)
         self._annotator: Optional[LLMAnnotator] = (
             LLMAnnotator(llm_client, model=llm_model) if llm_client is not None else None
@@ -67,40 +105,100 @@ class KGAdaptAgent:
         self._decomposer: Optional[LLMTaskDecomposer] = (
             LLMTaskDecomposer(llm_client, model=llm_model) if llm_client is not None else None
         )
+        self.llm_call_count: int = 0
+        self.plan_time_s: float = 0.0
+        self.d_step_attempts: int = 0
+        self.d_step_successes: int = 0
+        self.search_step_attempts: int = 0
+        self.search_step_successes: int = 0
+        self.local_search_calls: int = 0
+        self.local_search_successes: int = 0
+        self.local_search_actions: int = 0
+        self.local_search_recompiles: int = 0
+        self.direct_recovery_successes: int = 0
+        self.route_reason_counts: Dict[str, int] = {}
 
     def annotate_task(self, task_description: str, task_graph: TaskGraph) -> None:
-        """Annotate task step certainties using LLM.
+        """Annotate task step certainties using LLM at grounded-step level.
 
-        For each step, calls LLMAnnotator with the predicate name and updates
-        step.tag.certainty in-place. Skips always_uncertain predicates.
+        Each step is annotated individually using its grounded goal condition
+        (e.g. "on(apple_1,counter_kitchen)") rather than just the predicate
+        type name. This allows the LLM to distinguish steps that share the
+        same predicate but differ in object/location certainty.
+
+        Falls back to predicate-type annotation if LLM is unavailable.
         No-op if no LLM client was provided.
         """
         if self._annotator is None:
             return
 
-        predicates = list({
-            s.tag.name for s in task_graph.steps
-            if s.tag.name not in self.schema.always_uncertain
-        })
-        if not predicates:
+        # Build richer KG context so LLM can judge which objects have known locations
+        known_locations = {}
+        for n in self.kg.get_all_nodes():
+            edges = self.kg.get_edges(n.id)
+            if edges:
+                best = max(edges, key=lambda e: e.weight)
+                known_locations[n.id] = {
+                    "parent": best.dst,
+                    "relation": best.relation,
+                    "certainty": best.weight,
+                }
+        kg_context = {
+            "known_locations": known_locations,
+            "total_nodes": len(self.kg.get_all_nodes()),
+            "total_edges": len(self.kg._edges),
+        }
+
+        # Build grounded predicate keys: "on(apple_1,counter_kitchen)"
+        # Use step.id as the key so each step gets its own annotation.
+        grounded_predicates = []
+        step_key_map: Dict[str, str] = {}  # step.id -> grounded key
+        for step in task_graph.steps:
+            if step.tag.name in self.schema.always_uncertain:
+                continue
+            # Use first goal condition as the grounded key, fall back to tag name
+            grounded_key = step.goal_conditions[0] if step.goal_conditions else step.tag.name
+            grounded_predicates.append(grounded_key)
+            step_key_map[step.id] = grounded_key
+
+        if not grounded_predicates:
             return
 
-        kg_context = {
-            "nodes": [n.id for n in self.kg.get_all_nodes()],
-            "edge_count": len(self.kg._edges),
-        }
-        tags = self._annotator.annotate(task_description, predicates, kg_context)
+        tags = self._annotator.annotate(task_description, grounded_predicates, kg_context)
+        self.llm_call_count += 1
 
         for step in task_graph.steps:
             if step.tag.name in self.schema.always_uncertain:
                 continue
-            if step.tag.name in tags:
-                step.tag.certainty = tags[step.tag.name].certainty
-                step.tag.source = tags[step.tag.name].source
-                step.tag.evidence = tags[step.tag.name].evidence
+            grounded_key = step_key_map.get(step.id)
+            if grounded_key and grounded_key in tags:
+                step.tag.certainty = tags[grounded_key].certainty
+                step.tag.source = tags[grounded_key].source
+                step.tag.evidence = tags[grounded_key].evidence
 
-    def run(self, task_graph: TaskGraph, env: Any) -> Dict[str, Any]:
-        """Execute the annotated task graph."""
+    def run(self, task_graph: TaskGraph, env: Any,
+            staleness_lambda: float = 0.9) -> Dict[str, Any]:
+        """Execute the annotated task graph.
+
+        Args:
+            task_graph: Annotated task graph to execute.
+            env: Environment object.
+            staleness_lambda: Temporal decay factor per task (default 0.9).
+                              Applied once at the start of each run() call.
+        """
+        # Apply temporal staleness decay at task boundary
+        self.plan_time_s = 0.0
+        self.d_step_attempts = 0
+        self.d_step_successes = 0
+        self.search_step_attempts = 0
+        self.search_step_successes = 0
+        self.local_search_calls = 0
+        self.local_search_successes = 0
+        self.local_search_actions = 0
+        self.local_search_recompiles = 0
+        self.direct_recovery_successes = 0
+        self.route_reason_counts = {}
+        self.kg.start_new_task(lambda_=staleness_lambda)
         outer_steps = 0
 
         while not task_graph.is_complete() and outer_steps < self.max_outer_steps:
@@ -110,65 +208,142 @@ class KGAdaptAgent:
             if step is None:
                 break
 
-            if step.label == "D":
-                success = self._run_d_step(step, env)
-                if not success:
-                    if self.allow_d_to_u_downgrade:
-                        # Downgrade to POMDP and recalibrate
-                        step.label = "U"
-                        self._validator.record_execution(step.tag.name, success=False)
-                        self._validator.recalibrate(step.tag)
-                        logger.info("Step %s downgraded D->U after PDDL failure", step.id)
-                        continue
-                    else:
-                        self._validator.record_execution(step.tag.name, success=False)
-                        task_graph.mark_failed(step)
-                        break
-            else:
-                success = self._run_u_step(step, env)
-                if not success:
-                    self._validator.record_execution(step.tag.name, success=False)
+            grounded_key = step.goal_conditions[0] if step.goal_conditions else step.tag.name
+            obj_id = self._extract_object_id(step)
+            decision = self._decide_route(step)
+            success = False
+
+            if decision.mode == "direct":
+                success = self._run_direct_step(step, env, decision=decision)
+                self._validator.record_execution(grounded_key, success=success)
+                if success:
+                    self._validator.recalibrate(
+                        step.tag,
+                        staleness=self.kg.staleness(obj_id, staleness_lambda) if obj_id else 1.0,
+                        grounded_key=grounded_key,
+                    )
+                    task_graph.mark_done(step)
+                    continue
+
+                if decision.best_edge is not None and obj_id is not None:
+                    self.kg.penalize_location(
+                        obj_id,
+                        decision.best_edge.dst,
+                        relation=decision.best_edge.relation,
+                        factor=self.direct_failure_penalty,
+                        reason="direct_failure",
+                    )
+
+                if not self.allow_d_to_u_downgrade:
                     task_graph.mark_failed(step)
                     break
 
-            self._validator.record_execution(step.tag.name, success=True)
+                logger.info("Step %s direct execution failed; falling back to search", step.id)
+                success = self._run_search_step(step, env)
+                self._validator.record_execution(grounded_key, success=success)
+                if not success:
+                    task_graph.mark_failed(step)
+                    break
+
+                self._validator.recalibrate(
+                    step.tag,
+                    staleness=self.kg.staleness(obj_id, staleness_lambda) if obj_id else 1.0,
+                    grounded_key=grounded_key,
+                )
+                self.direct_recovery_successes += 1
+                task_graph.mark_done(step)
+                continue
+
+            success = self._run_search_step(step, env)
+            self._validator.record_execution(grounded_key, success=success)
+            if not success:
+                task_graph.mark_failed(step)
+                break
+
+            self._validator.recalibrate(
+                step.tag,
+                staleness=self.kg.staleness(obj_id, staleness_lambda) if obj_id else 1.0,
+                grounded_key=grounded_key,
+            )
             task_graph.mark_done(step)
 
         return {
             "completed": task_graph.is_complete(),
             "outer_steps": outer_steps,
             "failed_steps": [s.id for s in task_graph.steps if s.status == "failed"],
+            "llm_calls": self.llm_call_count,
+            "plan_time_s": round(self.plan_time_s, 3),
+            "direct_step_rate": (
+                self.d_step_successes / self.d_step_attempts
+                if self.d_step_attempts > 0 else None
+            ),
+            "d_step_rate": (
+                self.d_step_successes / self.d_step_attempts
+                if self.d_step_attempts > 0 else None
+            ),
+            "search_step_rate": (
+                self.search_step_successes / self.search_step_attempts
+                if self.search_step_attempts > 0 else None
+            ),
+            "n_direct_steps": self.d_step_attempts,
+            "n_search_steps": self.search_step_attempts,
+            "local_search_calls": self.local_search_calls,
+            "local_search_successes": self.local_search_successes,
+            "local_search_actions": self.local_search_actions,
+            "local_search_recompiles": self.local_search_recompiles,
+            "direct_recovery_successes": self.direct_recovery_successes,
+            "route_reasons": dict(self.route_reason_counts),
         }
 
-    def _run_d_step(self, step: TaskStep, env: Any) -> bool:
-        """Run one deterministic PDDL step. Returns True on success."""
-        current_room_id = (
-            env.get_current_room_id() if hasattr(env, "get_current_room_id") else None
-        )
-        open_containers = (
-            env.get_open_containers() if hasattr(env, "get_open_containers") else None
-        )
-        plan = self._pddl.solve_step(
-            step, kg=self.kg,
-            current_room_id=current_room_id,
-            open_containers=open_containers,
-        )
-        if plan is None:
-            # PDDL couldn't encode the goal (e.g. done(X), no room nodes in KG).
-            # Fall back to direct goal execution via the environment.
-            logger.info("D-step %s: planner returned None, falling back to goal execution", step.id)
-            return self._execute_goal_conditions(step, env)
-        if len(plan) == 0:
-            logger.info("D-step %s: empty plan (goal pre-satisfied), verifying via env", step.id)
-            return self._execute_goal_conditions(step, env)
+    def preview_routes(self, task_graph: TaskGraph) -> Dict[str, int]:
+        """Classify steps with the current KG and return route counts."""
+        counts = {"direct": 0, "search": 0}
+        for step in task_graph.steps:
+            decision = self._decide_route(step, record_reason=False)
+            step.label = "D" if decision.mode == "direct" else "U"
+            counts[decision.mode] += 1
+        return counts
 
-        # Execute using UP action dispatcher if available, else legacy format
-        if hasattr(env, "execute_up_plan"):
-            obs = env.execute_up_plan(plan, kg=self.kg)
-        else:
-            obs = env.execute({"actions": plan}, kg=self.kg)
-        self.kg.update(obs)
-        return obs.success
+    def _decide_route(self, step: TaskStep, record_reason: bool = True) -> RouteDecision:
+        decision = self._router.decide(step)
+        step.label = "D" if decision.mode == "direct" else "U"
+        if record_reason:
+            self.route_reason_counts[decision.reason] = self.route_reason_counts.get(decision.reason, 0) + 1
+        return decision
+
+    def _extract_object_id(self, step: TaskStep) -> Optional[str]:
+        if not step.goal_conditions:
+            return None
+        goal = step.goal_conditions[0]
+        if "(" not in goal:
+            return None
+        inner = goal.split("(", 1)[1].rstrip(")")
+        args = [part.strip() for part in inner.split(",") if part.strip()]
+        return args[0] if args else None
+
+    def _run_direct_step(
+        self,
+        step: TaskStep,
+        env: Any,
+        decision: Optional[RouteDecision] = None,
+    ) -> bool:
+        """Run one deterministic step via persistent-KG direct execution.
+
+        Direct execution is chosen only when the persistent KG has a confident,
+        sufficiently unambiguous current location for the target object.
+        """
+        self.d_step_attempts += 1
+        obj_id = self._extract_object_id(step)
+        if obj_id and not self.kg.get_edges(obj_id):
+            logger.info(
+                "Direct step %s: object %s location unknown in KG, returning False",
+                step.id, obj_id,
+            )
+            return False
+        success = self._execute_goal_conditions(step, env)
+        if success:
+            self.d_step_successes += 1
+        return success
 
     def _execute_goal_conditions(self, step: TaskStep, env: Any) -> bool:
         """Execute all goal conditions of a step via AchieveGoal actions."""
@@ -179,9 +354,9 @@ class KGAdaptAgent:
                 return False
         return True
 
-    def _run_u_step(self, step: TaskStep, env: Any) -> bool:
-        """Run one uncertain POMDP step using all four KG roles."""
-        # Role 1: KG as Belief Prior — initialize belief from KG
+    def _run_search_step(self, step: TaskStep, env: Any) -> bool:
+        """Run one search step using the fallback backend."""
+        self.search_step_attempts += 1
         if step.goal_conditions:
             inner = step.goal_conditions[0].split("(")[-1].rstrip(")")
             obj_id = inner.split(",")[0].strip()
@@ -191,100 +366,49 @@ class KGAdaptAgent:
         # --- Placeholder path: object not yet known in KG → category-level search ---
         if obj_id and obj_id.startswith("?"):
             category = obj_id[1:]
-            found_id = self._search_rooms_for_category(category, env)
+            found_id = self._search_anchors_for_category(category, env)
             if not found_id:
                 logger.warning(
-                    "U-step %s: no node with category '%s' found in any room",
+                    "Search step %s: no node with category '%s' found via anchor search",
                     step.id, category,
                 )
                 return False
             step.goal_conditions = [
                 gc.replace(obj_id, found_id) for gc in step.goal_conditions
             ]
-            return self._execute_goal_conditions(step, env)
+            success = self._execute_goal_conditions(step, env)
+            if success:
+                self.search_step_successes += 1
+            return success
 
-        # --- Partial KG path: object location unknown, search rooms first ---
-        if obj_id and not self.kg.get_edges(obj_id):
-            found = self._search_rooms_for_object(obj_id, env)
-            if not found:
-                logger.warning("U-step %s: object %s not found in any room", step.id, obj_id)
-                return False
-            return self._execute_goal_conditions(step, env)
-
-        # --- Full KG path: object location known, use POMCP ---
-        prior_dist = self._belief_prior.get_prior(obj_id, "on") if obj_id else {}
-        current_belief = BeliefState(particles=prior_dist) if prior_dist else BeliefState()
-
-        # Role 2: KG as Action Pruning — get pruned action space
-        # Use observation-only actions for the localization phase;
-        # PickUp is reserved for _execute_goal_conditions after convergence.
-        candidate_actions = (
-            [
-                {"action": "LookAt", "object": obj_id},
-                {"action": "MoveToObject", "object": obj_id},
-            ]
-            if obj_id
-            else [{"action": "observe"}]
-        )
-        pruned_actions = self._action_pruner.prune(candidate_actions, current_state={})
-        action_names = [a["action"] for a in pruned_actions] if pruned_actions else ["observe"]
-
-        # Build KGAdaptPOMDP environment for POMCP (Role 3: KG as Transition Model)
-        pomdp_env = KGAdaptPOMDP(
-            kg=self.kg,
-            candidate_actions=action_names,
-            obj_id=obj_id,
-        )
-
-        policy = self._pomdp.solve(current_belief, pomdp=pomdp_env)
-        inner_steps = 0
-
-        while inner_steps < self.max_inner_steps:
-            inner_steps += 1
-            action = policy(current_belief)
-            # Build full action dict with object id for env.execute()
-            if action == "observe":
-                env_action = {"action": "observe"}
-            else:
-                env_action = {"action": action, "object": obj_id} if obj_id else {"action": action}
-            obs = env.execute(env_action)
-            obs_str = "none" if action == "observe" else ("found" if obs.success else "not_found")
-
-            # Early exit: observation succeeded → object confirmed, execute goal now
-            if obs.success and action != "observe":
-                logger.info("U-step %s: object confirmed at inner step %d, executing goal",
-                            step.id, inner_steps)
-                return self._execute_goal_conditions(step, env)
-
-            current_belief = current_belief.update(
-                action=action, observation={"obs": obs_str}, pomdp=pomdp_env
+        found = self._search_receptacles_for_object(obj_id, env)
+        if not found:
+            logger.warning(
+                "Search step %s: anchor-first search failed for %s",
+                step.id, obj_id,
             )
-            self.kg.update(obs)
+            return False
 
-            if not obs.success:
-                logger.warning("U-step %s failed at inner step %d", step.id, inner_steps)
-                # Role 4: KG as Repair — repair KG and reset belief
-                repair_result = self._repair.repair(
-                    {"action": action, "object": obj_id}, obs
-                )
-                if repair_result.reset_belief:
-                    current_belief = BeliefState(particles=repair_result.reset_belief)
+        success = self._execute_goal_conditions(step, env)
+        if success:
+            self.search_step_successes += 1
+        return success
 
-            if current_belief.is_converged():
-                # Belief converged: object found, now execute the actual manipulation
-                return self._execute_goal_conditions(step, env)
+    def _run_d_step(self, step: TaskStep, env: Any) -> bool:
+        """Backward-compatible alias for direct execution."""
+        return self._run_direct_step(step, env)
 
-        logger.warning("U-step %s exceeded max inner steps", step.id)
-        return False
+    def _run_u_step(self, step: TaskStep, env: Any) -> bool:
+        """Backward-compatible alias for search execution."""
+        return self._run_search_step(step, env)
 
     def _search_rooms_for_object(self, obj_id: str, env: Any) -> bool:
-        """Search rooms via POMCP until obj_id appears in KG.
+        """Walk rooms in LLM-ranked order until anchor candidates appear in KG.
 
-        Uses a RoomSearchPOMDP where states = rooms and observations = whether
-        the camera scan reveals obj_id.  Initial belief is seeded from the LLM
-        semantic prior over room types for this object category.
-
-        Returns True if object found, False if all rooms exhausted.
+        Room navigation is a sequential discovery strategy, not a POMDP decision.
+        Going to a room does not update any belief distribution — only
+        inspect_anchor / open_container actions do.  After a room visit updates
+        the KG (via env.execute + kg.update), the anchor-level MOMDP takes over.
         """
         obj_node = self.kg.get_node(obj_id)
         obj_category = obj_node.attributes.get("category", obj_id) if obj_node else obj_id
@@ -293,30 +417,307 @@ class KGAdaptAgent:
             if real_cat:
                 obj_category = real_cat
 
-        found, _ = self._run_room_search_pomcp(
-            env=env,
-            obj_category=obj_category,
-            found_check=lambda: bool(self.kg.get_edges(obj_id)),
+        room_nodes, belief = self._build_room_belief(obj_category)
+        if not room_nodes:
+            logger.warning("_search_rooms_for_object: no room nodes in KG for %s", obj_id)
+            return False
+
+        ranked = sorted(room_nodes, key=lambda n: -belief.particles.get(str(n.id), 0.0))
+        max_rooms = min(self.max_inner_steps, len(ranked))
+        for node in ranked[:max_rooms]:
+            room_id = str(node.id)
+            obs = env.execute({"action": f"WalkToRoom_{room_id}"})
+            self.kg.update(obs)
+            if self.kg.candidate_locations(obj_id):
+                logger.info("_search_rooms_for_object: %s found KG candidates after room %s", obj_id, room_id)
+                return True
+        logger.warning("_search_rooms_for_object: %s not found after %d rooms", obj_id, max_rooms)
+        return False
+
+    def _search_receptacles_for_object(self, obj_id: str, env: Any,
+                                        alpha: float = 0.7) -> bool:
+        """Run the configured anchor-first local search backend for obj_id."""
+        self.local_search_calls += 1
+        obj_node = self.kg.get_node(obj_id)
+        obj_category = obj_node.attributes.get("category", obj_id) if obj_node else obj_id
+        if obj_category == obj_id and hasattr(env, "get_node_category"):
+            real_cat = env.get_node_category(obj_id)
+            if real_cat:
+                obj_category = real_cat
+        anchor_nodes, anchor_belief = self._build_anchor_belief(obj_category)
+        if self.local_search_mode == "heuristic":
+            result = self._search_receptacles_heuristic(
+                obj_id,
+                env,
+                obj_category=obj_category,
+                anchor_nodes=anchor_nodes,
+                anchor_belief=anchor_belief,
+                alpha=alpha,
+            )
+            self.local_search_actions += result["actions"]
+            if result["success"]:
+                self.local_search_successes += 1
+            logger.info(
+                "_search_receptacles_for_object(heuristic): %s success=%s actions=%d",
+                obj_id, result["success"], result["actions"],
+            )
+            return result["success"]
+
+        """Compile and solve an anchor-level local POMDP for obj_id."""
+        if not self.kg.get_edges(obj_id) and not anchor_nodes:
+            return False
+
+        current_room = env.get_current_room_id() if hasattr(env, "get_current_room_id") else None
+        memory_candidates = self.kg.candidate_locations(obj_id)
+        ctx = SearchContext(
+            object_id=obj_id,
+            object_category=obj_category,
+            relation="on",
+            current_room_id=current_room,
+            open_container_ids=sorted(env.get_open_containers()) if hasattr(env, "get_open_containers") else [],
+            semantic_anchor_prior=dict(anchor_belief.particles),
+            max_candidate_states=min(8, max(1, len(memory_candidates) if memory_candidates else len(anchor_nodes))),
+            camera_coverage=self.camera_coverage,
+            distance_cost_scale=self.distance_cost_scale,
+            max_cumulative_distance_m=self.max_search_distance_m,
         )
-        return found
+        result = self._dynamic_search.search(
+            ctx=ctx,
+            env=env,
+            kg=self.kg,
+            found_check=self._make_fresh_localization_check(obj_id),
+        )
+        self.plan_time_s += result.plan_time_s
+        self.local_search_actions += result.n_actions
+        self.local_search_recompiles += result.n_recompiles
+        if result.success:
+            self.local_search_successes += 1
+        logger.info(
+            "_search_receptacles_for_object(dynamic): %s success=%s actions=%d recompiles=%d",
+            obj_id, result.success, result.n_actions, result.n_recompiles,
+        )
+        return result.success
+
+    def _search_receptacles_heuristic(self, obj_id: str, env: Any,
+                                      obj_category: str,
+                                      anchor_nodes: List[Any],
+                                      anchor_belief: BeliefState,
+                                      alpha: float = 0.7) -> Dict[str, Any]:
+        """Static heuristic local search over candidate anchors."""
+        ranked = self.kg.candidate_locations(obj_id)
+        semantic_ranking: List[tuple[str, float]] = []
+        if not ranked:
+            semantic_ranking = [
+                (str(node.id), anchor_belief.particles.get(str(node.id), 0.0))
+                for node in sorted(
+                    anchor_nodes,
+                    key=lambda n: -anchor_belief.particles.get(str(n.id), 0.0),
+                )
+            ]
+            if not semantic_ranking:
+                return {"success": False, "actions": 0}
+
+        dist_map: Dict[str, float] = {}
+        if hasattr(env, "get_nav_distance"):
+            for edge, _score in ranked:
+                d = env.get_nav_distance(edge.dst)
+                if d is not None:
+                    dist_map[edge.dst] = d
+            for anchor_id, _score in semantic_ranking:
+                d = env.get_nav_distance(anchor_id)
+                if d is not None:
+                    dist_map[anchor_id] = d
+        d_max = max(dist_map.values()) if dist_map else 1.0
+
+        scored = []
+        if ranked:
+            for edge, memory_score in ranked:
+                d_norm = (dist_map.get(edge.dst, 0.0) / d_max) if d_max > 0 else 0.0
+                heuristic_score = alpha * memory_score - (1.0 - alpha) * d_norm
+                scored.append((edge.dst, heuristic_score))
+        else:
+            for anchor_id, semantic_score in semantic_ranking:
+                d_norm = (dist_map.get(anchor_id, 0.0) / d_max) if d_max > 0 else 0.0
+                heuristic_score = alpha * semantic_score - (1.0 - alpha) * d_norm
+                scored.append((anchor_id, heuristic_score))
+        scored.sort(key=lambda item: (-item[1], item[0]))
+
+        found_check = self._make_fresh_localization_check(obj_id)
+        actions = 0
+        for anchor_id, _score in scored:
+            node = self.kg.get_node(anchor_id)
+            subtype = node.attributes.get("subtype", "") if node else ""
+            category = node.attributes.get("category", "") if node else ""
+            if subtype == "room":
+                env_action = {"action": f"WalkToRoom_{anchor_id}"}
+            elif category in {"Refrigerator", "Drawer", "Cabinet", "Microwave", "Safe", "Fridge"}:
+                env_action = {"action": "OpenObject", "object": anchor_id}
+            else:
+                env_action = {"action": "InspectObject", "object": anchor_id}
+            obs = env.execute(env_action)
+            self.kg.update(obs)
+            actions += 1
+            if found_check():
+                return {"success": True, "actions": actions}
+
+        return {"success": False, "actions": actions}
+
+    def _make_fresh_localization_check(self, obj_id: str) -> Any:
+        """Return a predicate that becomes true after a fresh observation this task."""
+        baseline = {
+            (edge.dst, edge.relation): edge.times_verified
+            for edge in self.kg.get_edges(obj_id)
+        }
+
+        def _check() -> bool:
+            for edge in self.kg.get_edges(obj_id):
+                prev = baseline.get((edge.dst, edge.relation), 0)
+                if edge.last_observed_task == self.kg._current_task and edge.times_verified > prev:
+                    return True
+            return False
+
+        return _check
 
     def _search_rooms_for_category(self, category: str, env: Any) -> Optional[str]:
-        """Search rooms via POMCP until a node with matching category appears in KG.
+        """Walk rooms in LLM-ranked order until a node matching *category* appears in KG.
 
+        Room navigation is sequential discovery, not a POMDP decision.
         Returns the node id of the best match (highest certainty), or None.
         """
-        def _found_check() -> bool:
-            return bool(self.kg.get_nodes_by_category(category))
-
-        found, _ = self._run_room_search_pomcp(
-            env=env,
-            obj_category=category,
-            found_check=_found_check,
-        )
-        if found:
+        room_nodes, belief = self._build_room_belief(category)
+        if not room_nodes:
+            return None
+        ranked = sorted(room_nodes, key=lambda n: -belief.particles.get(str(n.id), 0.0))
+        max_rooms = min(self.max_inner_steps, len(ranked))
+        for node in ranked[:max_rooms]:
+            room_id = str(node.id)
+            obs = env.execute({"action": f"WalkToRoom_{room_id}"})
+            self.kg.update(obs)
             matches = self.kg.get_nodes_by_category(category)
-            return max(matches, key=lambda n: n.certainty).id if matches else None
+            if matches:
+                return max(matches, key=lambda n: n.certainty).id
         return None
+
+    def _search_anchors_for_category(self, category: str, env: Any) -> Optional[str]:
+        """Inspect anchors in prior order until a node matching *category* appears."""
+        anchor_nodes, belief = self._build_anchor_belief(category)
+        if not anchor_nodes:
+            return None
+        ranked = sorted(anchor_nodes, key=lambda n: -belief.particles.get(str(n.id), 0.0))
+        max_anchors = min(self.max_inner_steps, len(ranked))
+        for node in ranked[:max_anchors]:
+            anchor_id = str(node.id)
+            anchor_category = node.attributes.get("category", "")
+            if anchor_category in {"Refrigerator", "Drawer", "Cabinet", "Microwave", "Safe", "Fridge"}:
+                obs = env.execute({"action": "OpenObject", "object": anchor_id})
+            else:
+                obs = env.execute({"action": "InspectObject", "object": anchor_id})
+            self.kg.update(obs)
+            matches = self.kg.get_nodes_by_category(category)
+            if matches:
+                return max(matches, key=lambda n: n.certainty).id
+        return None
+
+    def _anchor_nodes(self) -> List[Any]:
+        """Return all known non-room anchor nodes available in the current KG."""
+        return [
+            node for node in self.kg.get_all_nodes()
+            if node.attributes.get("subtype") != "room"
+            and node.attributes.get("category") in _ANCHOR_CATEGORIES
+        ]
+
+    def _room_type_for_anchor(self, anchor_id: str) -> str:
+        current = anchor_id
+        visited: set[str] = set()
+        while current and current not in visited:
+            visited.add(current)
+            node = self.kg.get_node(current)
+            if node is None:
+                break
+            if node.attributes.get("subtype") == "room":
+                return str(node.attributes.get("room_type", current))
+            edges = self.kg.get_edges(current)
+            if not edges:
+                break
+            current = max(edges, key=lambda edge: edge.weight).dst
+        return "UnknownRoom"
+
+    def _build_anchor_belief(self, obj_category: str) -> Tuple[List[Any], BeliefState]:
+        """Build an initial semantic prior over anchors for an object category."""
+        anchor_nodes = self._anchor_nodes()
+        if not anchor_nodes:
+            return anchor_nodes, BeliefState(particles={})
+        ranked = self._rank_anchors_by_llm(obj_category, anchor_nodes)
+        rank_weight: Dict[str, float] = {}
+        for rank, node in enumerate(ranked, start=1):
+            rank_weight[str(node.id)] = 1.0 / rank
+        total = sum(rank_weight.values())
+        particles = {anchor_id: weight / total for anchor_id, weight in rank_weight.items()}
+        return anchor_nodes, BeliefState(particles=particles)
+
+    def _rank_anchors_by_llm(self, obj_category: str, anchor_nodes: List[Any]) -> List[Any]:
+        """Use the LLM to rank anchors directly by likelihood of containing obj_category."""
+        import random as _random
+
+        if self.llm_client is None or not anchor_nodes:
+            shuffled = list(anchor_nodes)
+            _random.shuffle(shuffled)
+            return shuffled
+
+        anchor_payload = []
+        for node in anchor_nodes:
+            anchor_id = str(node.id)
+            category = str(node.attributes.get("category", anchor_id))
+            room_type = self._room_type_for_anchor(anchor_id)
+            anchor_payload.append({
+                "id": anchor_id,
+                "anchor_type": category,
+                "room_type": room_type,
+                "kind": "container" if category in {"Refrigerator", "Drawer", "Cabinet", "Microwave", "Safe", "Fridge"} else "surface",
+            })
+
+        system_msg = (
+            "You are a spatial reasoning assistant for a household robot. "
+            "Rank candidate anchors by how likely they are to contain the target object category. "
+            "Prefer anchors that are semantically plausible and use the room context. "
+            "Respond ONLY with a valid JSON array of anchor ids."
+        )
+        user_msg = (
+            f"Target object category: {obj_category}\n"
+            f"Candidate anchors: {json.dumps(anchor_payload)}\n\n"
+            "Return the anchor ids from most likely to least likely."
+        )
+        try:
+            resp = self.llm_client.chat.completions.create(
+                model=self.llm_model,
+                messages=[
+                    {"role": "system", "content": system_msg},
+                    {"role": "user", "content": user_msg},
+                ],
+                temperature=0.0,
+            )
+            self.llm_call_count += 1
+            raw = resp.choices[0].message.content.strip()
+            import re as _re
+            raw = _re.sub(r"<think>.*?</think>", "", raw, flags=_re.DOTALL).strip()
+            match = _re.search(r"\[.*\]", raw, _re.DOTALL)
+            raw = match.group(0) if match else raw
+            ranked_ids: List[str] = json.loads(raw)
+            by_id = {str(node.id): node for node in anchor_nodes}
+            ordered: List[Any] = []
+            seen: set[str] = set()
+            for anchor_id in ranked_ids:
+                node = by_id.get(str(anchor_id))
+                if node is not None and str(node.id) not in seen:
+                    ordered.append(node)
+                    seen.add(str(node.id))
+            for node in anchor_nodes:
+                if str(node.id) not in seen:
+                    ordered.append(node)
+            return ordered
+        except Exception as exc:
+            logger.warning("_rank_anchors_by_llm failed (%s), using original order", exc)
+            return anchor_nodes
 
     def _build_room_belief(self, obj_category: str) -> Tuple[List[Any], BeliefState]:
         """Build initial room belief from LLM semantic prior.
@@ -344,103 +745,6 @@ class KGAdaptAgent:
         particles = {rid: w / total for rid, w in rank_weight.items()}
         return room_nodes, BeliefState(particles=particles)
 
-    def _run_room_search_pomcp(
-        self,
-        env: Any,
-        obj_category: str,
-        found_check: Any,
-    ) -> Tuple[bool, int]:
-        """Core POMCP-driven room search loop.
-
-        POMCP selects which room to visit next based on the posterior belief
-        over "which room contains the target object".  After each visit the
-        camera observation (found / not_found) updates the belief via Bayes'
-        rule.  The loop continues until the object is found or the belief is
-        exhausted (all probability mass spread over visited-but-empty rooms).
-
-        Parameters
-        ----------
-        env          : environment with execute({"action": "WalkToRoom_X"})
-        obj_category : human-readable object category (for LLM prior + logging)
-        found_check  : callable() → bool  — returns True once the target is
-                       visible in the KG
-
-        Returns (found: bool, rooms_visited: int).
-        """
-        room_nodes, belief = self._build_room_belief(obj_category)
-        if not room_nodes:
-            logger.warning("_run_room_search_pomcp: no room nodes in KG")
-            return False, 0
-
-        room_ids = [str(n.id) for n in room_nodes]
-        pomdp_env = RoomSearchPOMDP(
-            room_ids=room_ids,
-            initial_probs=dict(belief.particles),
-            p_obs=self.camera_coverage,
-        )
-
-        visits = 0
-        visited_rooms: set = set()
-        # Cap at number of unique rooms to avoid revisiting exhausted rooms.
-        max_visits = min(self.max_inner_steps, len(room_ids))
-        while visits < max_visits:
-            # Re-build policy from updated belief at each step so POMCP uses fresh
-            # information (small state space → cheap to rebuild each iteration).
-            # Filter out already-visited rooms from belief to avoid revisiting.
-            if visited_rooms:
-                remaining = {rid: p for rid, p in belief.particles.items()
-                             if rid not in visited_rooms}
-                if remaining:
-                    total = sum(remaining.values())
-                    belief = BeliefState(
-                        particles={rid: p / total for rid, p in remaining.items()}
-                    )
-                else:
-                    break  # All rooms exhausted
-
-            policy = self._pomdp.make_room_search_policy(
-                belief, pomdp_env, n_simulations=self.pomcp_simulations
-            )
-            action = policy(belief)           # e.g. "WalkToRoom_3"
-            room_id_str = action[len("WalkToRoom_"):]
-            visited_rooms.add(room_id_str)
-
-            obs = env.execute({"action": action})
-            self.kg.update(obs)
-            visits += 1
-
-            if found_check():
-                logger.info(
-                    "_run_room_search_pomcp: '%s' found in room %s after %d visits",
-                    obj_category, room_id_str, visits,
-                )
-                return True, visits
-
-            # Bayesian belief update: object NOT seen after visiting room_id_str
-            obs_token = "not_found"
-            belief = belief.update(
-                action=action,
-                observation={"obs": obs_token},
-                pomdp=pomdp_env,
-            )
-            logger.debug(
-                "_run_room_search_pomcp: visited room %s, not found. "
-                "top belief: %s",
-                room_id_str,
-                sorted(belief.particles.items(), key=lambda kv: -kv[1])[:3],
-            )
-
-            # Early exit: belief completely flat and all rooms visited
-            if visits >= len(room_ids) and max(belief.particles.values(), default=0) < 0.15:
-                logger.info(
-                    "_run_room_search_pomcp: belief exhausted after %d visits, "
-                    "object '%s' not found",
-                    visits, obj_category,
-                )
-                break
-
-        return False, visits
-
     def _rank_rooms_by_llm(self, obj_category: str,
                            room_nodes: List[Any]) -> List[Any]:
         """Use LLM to rank rooms by likelihood of containing obj_category.
@@ -462,22 +766,37 @@ class KGAdaptAgent:
             rt = n.attributes.get("room_type", f"room_{n.id}")
             type_to_nodes.setdefault(rt, []).append(n)
 
-        prompt = (
-            f"A robot needs to find a '{obj_category}' object in a house.\n"
-            f"Available rooms: {room_types}\n"
-            f"Rank these rooms from most to least likely to contain '{obj_category}'.\n"
-            f"Respond ONLY with a JSON array of room type strings, e.g. "
-            f'["Kitchen", "Bedroom", "Livingroom"]'
+        system_msg = (
+            "You are a spatial reasoning assistant for a household robot. "
+            "Your job is to rank rooms by how likely they are to contain a given object category. "
+            "Use common sense about where objects are typically found in homes. "
+            "Respond ONLY with a valid JSON array of room type strings — no explanation, no markdown."
+        )
+        user_msg = (
+            f"Object to find: '{obj_category}'\n"
+            f"Available rooms: {json.dumps(room_types)}\n\n"
+            f"Example — if finding 'Mug' in ['Kitchen','Bedroom','Bathroom']:\n"
+            f'["Kitchen","Bathroom","Bedroom"]\n\n'
+            f"Now rank the available rooms for '{obj_category}' (most likely first):"
         )
         try:
             resp = self.llm_client.chat.completions.create(
                 model=self.llm_model,
-                messages=[{"role": "user", "content": prompt}],
+                messages=[
+                    {"role": "system", "content": system_msg},
+                    {"role": "user", "content": user_msg},
+                ],
                 temperature=0.0,
             )
-            ranked_types: List[str] = json.loads(
-                resp.choices[0].message.content.strip()
-            )
+            self.llm_call_count += 1
+            raw = resp.choices[0].message.content.strip()
+            # Strip <think>...</think> CoT blocks (gpt-5 / deepseek reasoning models)
+            import re as _re
+            raw = _re.sub(r"<think>.*?</think>", "", raw, flags=_re.DOTALL).strip()
+            # Extract first JSON array if surrounded by markdown or prose
+            m = _re.search(r"\[.*\]", raw, _re.DOTALL)
+            raw = m.group(0) if m else raw
+            ranked_types: List[str] = json.loads(raw)
             ordered: List[Any] = []
             seen_ids: set = set()
             for rt in ranked_types:
@@ -551,7 +870,10 @@ class KGAdaptAgent:
         for i, spec in enumerate(decomposed):
             goal_cond, _, _ = self._ground_step(spec)
             tag = PredicateTag(
-                name=spec.predicate_name,
+                # HumanSchema / router constraints are keyed by relation type
+                # ("on", "in", ...), not the free-form predicate label emitted
+                # by the decomposer ("plate_on_table", ...).
+                name=spec.relation,
                 certainty=spec.certainty_hint,
                 source="llm",
             )
@@ -566,4 +888,3 @@ class KGAdaptAgent:
         task_graph = TaskGraph(steps=steps)
         self.annotate_task(goal_description, task_graph)
         return self.run(task_graph, env)
-
