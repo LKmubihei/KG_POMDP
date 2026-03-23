@@ -114,6 +114,32 @@ def test_kg_update_skips_failed_observation():
     assert edges[0].weight == 0.5
 
 
+def test_kg_update_applies_write_through_locations():
+    kg = KnowledgeGraph()
+    kg.add_node(KGNode(id="plate_01", type="object", attributes={"category": "Plate"}))
+    kg.add_node(KGNode(id="counter_01", type="location", attributes={"category": "CounterTop"}))
+    kg.add_node(KGNode(id="table_01", type="location", attributes={"category": "DiningTable"}))
+    kg.add_edge(KGEdge(src="plate_01", dst="counter_01", relation="on", weight=0.85, source="inferred_kg"))
+
+    obs = Observation(
+        success=True,
+        state={},
+        metadata={
+            "write_through_locations": [
+                {"src": "plate_01", "dst": "table_01", "relation": "on", "confidence": 1.0}
+            ]
+        },
+    )
+    kg.update(obs)
+
+    best_edge, score = kg.best_location("plate_01")
+    assert best_edge is not None
+    assert best_edge.dst == "table_01"
+    assert score > 0.9
+    stale_edge = kg.get_edges("plate_01", "counter_01")[0]
+    assert stale_edge.memory_confidence < score
+
+
 def test_knowledge_graph_build_returns_instance(tmp_path):
     pred_file = tmp_path / "predicates.yaml"
     pred_file.write_text("deterministic_candidates:\n  - on\n  - in\n")

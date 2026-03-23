@@ -82,6 +82,29 @@ def test_compiler_builds_anchor_level_pomdp_from_memory_candidates():
     assert compiled.initial_belief["10"] > compiled.initial_belief["11"]
 
 
+def test_compiler_uses_union_of_memory_and_semantic_anchor_support():
+    kg = _make_room_kg()
+    kg.add_node(KGNode("99", "object", {"category": "Apple", "subtype": "object"}))
+    kg.add_node(KGNode("10", "location", {"category": "CounterTop", "subtype": "receptacle"}))
+    kg.add_node(KGNode("11", "location", {"category": "Drawer", "subtype": "receptacle"}))
+    kg.add_node(KGNode("12", "location", {"category": "DiningTable", "subtype": "receptacle"}))
+    kg.add_edge(KGEdge(src="99", dst="10", relation="on", weight=0.75, source="observed"))
+
+    compiler = DynamicPOMDPCompiler()
+    ctx = SearchContext(
+        object_id="99",
+        object_category="Apple",
+        semantic_anchor_prior={"10": 0.2, "11": 0.5, "12": 0.3},
+        max_candidate_states=8,
+    )
+
+    compiled = compiler.compile(kg, ctx, env=MagicMock())
+
+    assert "10" in compiled.state_ids
+    assert "11" in compiled.state_ids
+    assert "12" in compiled.state_ids
+
+
 def test_compiler_prunes_failed_anchors():
     kg = _make_anchor_kg()
     compiler = DynamicPOMDPCompiler()
@@ -119,6 +142,30 @@ def test_out_of_support_belief_sums_to_one():
     total = sum(compiled.initial_belief.values())
     assert abs(total - 1.0) < 1e-6
     assert compiled.initial_belief[DynamicPOMDPCompiler.OUT_OF_SUPPORT] > 0.0
+
+
+def test_memory_backed_compile_uses_smaller_out_of_support_mass_than_semantic_only():
+    compiler = DynamicPOMDPCompiler()
+
+    memory_kg = _make_anchor_kg()
+    memory_ctx = SearchContext(object_id="99", object_category="Apple", max_candidate_states=4)
+    memory_compiled = compiler.compile(memory_kg, memory_ctx, env=MagicMock())
+
+    semantic_kg = _make_room_kg()
+    semantic_kg.add_node(KGNode("10", "location", {"category": "CounterTop", "subtype": "receptacle"}))
+    semantic_kg.add_node(KGNode("11", "location", {"category": "Drawer", "subtype": "receptacle"}))
+    semantic_ctx = SearchContext(
+        object_id="99",
+        object_category="Apple",
+        semantic_anchor_prior={"10": 0.7, "11": 0.3},
+        max_candidate_states=4,
+    )
+    semantic_compiled = compiler.compile(semantic_kg, semantic_ctx, env=MagicMock())
+
+    assert (
+        memory_compiled.initial_belief[DynamicPOMDPCompiler.OUT_OF_SUPPORT]
+        < semantic_compiled.initial_belief[DynamicPOMDPCompiler.OUT_OF_SUPPORT]
+    )
 
 
 def test_compiler_builds_anchor_pomdp_from_semantic_anchor_prior_without_memory():
@@ -188,18 +235,12 @@ def test_dynamic_search_backend_finds_object_at_second_anchor():
     kg = _make_anchor_kg()
     compiler = DynamicPOMDPCompiler()
     planner = MagicMock()
-    # Pick actions deterministically: first available non-abort action, then the other.
-    call_count = [0]
-
-    def _make_policy(belief, pomdp=None, n_simulations=None):
-        call_count[0] += 1
-        n = call_count[0]
-        def _policy(_b):
-            actions = [a for a in pomdp.get_actions() if "abort" not in a]
-            return actions[0] if actions else DynamicPOMDPCompiler.ABORT_ACTION
-        return _policy
-
-    planner.solve.side_effect = _make_policy
+    action_iter = iter(["inspect_anchor::10", "open_container::11"])
+    planner.solve.side_effect = (
+        lambda belief, pomdp=None, n_simulations=None: (
+            lambda _b, _a=next(action_iter): _a
+        )
+    )
     backend = DynamicSearchBackend(
         compiler=compiler,
         planner=planner,
@@ -235,7 +276,7 @@ def test_dynamic_search_backend_finds_object_at_second_anchor():
 def test_dynamic_search_backend_writes_negative_anchor_evidence():
     kg = _make_room_kg()
     kg.add_node(KGNode("99", "object", {"category": "Apple", "subtype": "object"}))
-    kg.add_node(KGNode("10", "location", {"category": "CounterTop", "subtype": "receptacle"}))
+    kg.add_node(KGNode("10", "location", {"category": "Shelf", "subtype": "receptacle"}))
     kg.add_edge(KGEdge(src="99", dst="10", relation="on", weight=0.7, source="observed"))
 
     compiler = DynamicPOMDPCompiler()
@@ -269,8 +310,49 @@ def test_dynamic_search_backend_writes_negative_anchor_evidence():
     after = kg.location_score("99", "10", "on")
 
     assert result.success is False
+    assert result.n_actions == 2
+    assert ctx.anchor_miss_counts["10"] == 2
     assert "10" in ctx.failed_anchor_ids
     assert after < before
+
+
+def test_dynamic_search_backend_does_not_prune_countertop_after_single_miss():
+    kg = _make_room_kg()
+    kg.add_node(KGNode("99", "object", {"category": "Apple", "subtype": "object"}))
+    kg.add_node(KGNode("10", "location", {"category": "CounterTop", "subtype": "receptacle"}))
+    kg.add_edge(KGEdge(src="99", dst="10", relation="on", weight=0.7, source="observed"))
+
+    compiler = DynamicPOMDPCompiler()
+    planner = MagicMock()
+    planner.solve.return_value = lambda _belief: "inspect_anchor::10"
+    backend = DynamicSearchBackend(
+        compiler=compiler,
+        planner=planner,
+        calibrator=ObservationCalibrator(),
+        n_simulations=20,
+        max_steps=1,
+    )
+    ctx = SearchContext(
+        object_id="99",
+        object_category="Apple",
+        max_candidate_states=4,
+    )
+
+    env = MagicMock()
+    env.execute.return_value = Observation(success=True, state={})
+    env.get_current_room_id.return_value = "1"
+    env.get_open_containers.return_value = set()
+
+    result = backend.search(
+        ctx=ctx,
+        env=env,
+        kg=kg,
+        found_check=lambda: False,
+    )
+
+    assert result.success is False
+    assert ctx.anchor_miss_counts["10"] == 1
+    assert "10" not in ctx.failed_anchor_ids
 
 
 def test_dynamic_search_backend_returns_failure_when_no_candidates():
@@ -328,3 +410,29 @@ def test_dynamic_search_backend_stops_when_distance_budget_exceeded():
     assert result.success is False
     assert result.n_actions == 1
     assert any(item.get("action_type") == "distance_budget" for item in result.trace)
+
+
+def test_dynamic_search_backend_does_not_abort_before_any_real_action():
+    kg = _make_anchor_kg()
+    compiler = DynamicPOMDPCompiler()
+    planner = MagicMock()
+    planner.solve.return_value = lambda _belief: DynamicPOMDPCompiler.ABORT_ACTION
+    backend = DynamicSearchBackend(
+        compiler=compiler,
+        planner=planner,
+        calibrator=ObservationCalibrator(),
+        n_simulations=10,
+        max_steps=2,
+    )
+    ctx = SearchContext(object_id="99", object_category="Apple", max_candidate_states=4)
+
+    env = MagicMock()
+    env.execute.return_value = Observation(success=True, state={})
+    env.get_current_room_id.return_value = "1"
+    env.get_open_containers.return_value = set()
+
+    result = backend.search(ctx=ctx, env=env, kg=kg, found_check=lambda: False)
+
+    assert result.success is False
+    assert result.n_actions >= 1
+    env.execute.assert_called()

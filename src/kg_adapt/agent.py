@@ -153,9 +153,17 @@ class KGAdaptAgent:
         # Use step.id as the key so each step gets its own annotation.
         grounded_predicates = []
         step_key_map: Dict[str, str] = {}  # step.id -> grounded key
+        # Track which steps have KG evidence — only those are candidates for D-step upgrade.
+        # Steps whose target object has NO edges in the current KG cannot be deterministically
+        # executed: annotating them as high-certainty would cause a spurious D→U downgrade
+        # that shifts the RNG state and degrades POMDP performance.
+        steps_with_kg_evidence: set = set()
         for step in task_graph.steps:
             if step.tag.name in self.schema.always_uncertain:
                 continue
+            obj_id = self._extract_object_id(step)
+            if obj_id and self.kg.get_edges(obj_id):
+                steps_with_kg_evidence.add(step.id)
             # Use first goal condition as the grounded key, fall back to tag name
             grounded_key = step.goal_conditions[0] if step.goal_conditions else step.tag.name
             grounded_predicates.append(grounded_key)
@@ -172,7 +180,15 @@ class KGAdaptAgent:
                 continue
             grounded_key = step_key_map.get(step.id)
             if grounded_key and grounded_key in tags:
-                step.tag.certainty = tags[grounded_key].certainty
+                new_certainty = tags[grounded_key].certainty
+                # When the KG has no memory of this object's location the robot
+                # must search regardless of LLM confidence.  Allow the LLM to
+                # LOWER certainty (it may recognise the step is semantically
+                # ambiguous), but block UPGRADES that would route a no-evidence
+                # step as D-step and trigger a spurious D→U fallback.
+                if step.id not in steps_with_kg_evidence:
+                    new_certainty = min(step.tag.certainty, new_certainty)
+                step.tag.certainty = new_certainty
                 step.tag.source = tags[grounded_key].source
                 step.tag.evidence = tags[grounded_key].evidence
 
@@ -200,45 +216,62 @@ class KGAdaptAgent:
         self.route_reason_counts = {}
         self.kg.start_new_task(lambda_=staleness_lambda)
         outer_steps = 0
+        budget_exhausted = False
 
-        while not task_graph.is_complete() and outer_steps < self.max_outer_steps:
-            outer_steps += 1
-            step = task_graph.next_step()
+        try:
+            while not task_graph.is_complete() and outer_steps < self.max_outer_steps:
+                outer_steps += 1
+                step = task_graph.next_step()
 
-            if step is None:
-                break
+                if step is None:
+                    break
 
-            grounded_key = step.goal_conditions[0] if step.goal_conditions else step.tag.name
-            obj_id = self._extract_object_id(step)
-            decision = self._decide_route(step)
-            success = False
+                grounded_key = step.goal_conditions[0] if step.goal_conditions else step.tag.name
+                obj_id = self._extract_object_id(step)
+                decision = self._decide_route(step)
+                success = False
 
-            if decision.mode == "direct":
-                success = self._run_direct_step(step, env, decision=decision)
-                self._validator.record_execution(grounded_key, success=success)
-                if success:
+                if decision.mode == "direct":
+                    success = self._run_direct_step(step, env, decision=decision)
+                    self._validator.record_execution(grounded_key, success=success)
+                    if success:
+                        self._validator.recalibrate(
+                            step.tag,
+                            staleness=self.kg.staleness(obj_id, staleness_lambda) if obj_id else 1.0,
+                            grounded_key=grounded_key,
+                        )
+                        task_graph.mark_done(step)
+                        continue
+
+                    if decision.best_edge is not None and obj_id is not None:
+                        self.kg.penalize_location(
+                            obj_id,
+                            decision.best_edge.dst,
+                            relation=decision.best_edge.relation,
+                            factor=self.direct_failure_penalty,
+                            reason="direct_failure",
+                        )
+
+                    if not self.allow_d_to_u_downgrade:
+                        task_graph.mark_failed(step)
+                        break
+
+                    logger.info("Step %s direct execution failed; falling back to search", step.id)
+                    success = self._run_search_step(step, env)
+                    self._validator.record_execution(grounded_key, success=success)
+                    if not success:
+                        task_graph.mark_failed(step)
+                        break
+
                     self._validator.recalibrate(
                         step.tag,
                         staleness=self.kg.staleness(obj_id, staleness_lambda) if obj_id else 1.0,
                         grounded_key=grounded_key,
                     )
+                    self.direct_recovery_successes += 1
                     task_graph.mark_done(step)
                     continue
 
-                if decision.best_edge is not None and obj_id is not None:
-                    self.kg.penalize_location(
-                        obj_id,
-                        decision.best_edge.dst,
-                        relation=decision.best_edge.relation,
-                        factor=self.direct_failure_penalty,
-                        reason="direct_failure",
-                    )
-
-                if not self.allow_d_to_u_downgrade:
-                    task_graph.mark_failed(step)
-                    break
-
-                logger.info("Step %s direct execution failed; falling back to search", step.id)
                 success = self._run_search_step(step, env)
                 self._validator.record_execution(grounded_key, success=success)
                 if not success:
@@ -250,29 +283,19 @@ class KGAdaptAgent:
                     staleness=self.kg.staleness(obj_id, staleness_lambda) if obj_id else 1.0,
                     grounded_key=grounded_key,
                 )
-                self.direct_recovery_successes += 1
                 task_graph.mark_done(step)
-                continue
-
-            success = self._run_search_step(step, env)
-            self._validator.record_execution(grounded_key, success=success)
-            if not success:
-                task_graph.mark_failed(step)
-                break
-
-            self._validator.recalibrate(
-                step.tag,
-                staleness=self.kg.staleness(obj_id, staleness_lambda) if obj_id else 1.0,
-                grounded_key=grounded_key,
-            )
-            task_graph.mark_done(step)
+        except RuntimeError as exc:
+            if str(exc) != "budget_exhausted":
+                raise
+            budget_exhausted = True
 
         return {
-            "completed": task_graph.is_complete(),
+            "completed": task_graph.is_complete() and not budget_exhausted,
             "outer_steps": outer_steps,
             "failed_steps": [s.id for s in task_graph.steps if s.status == "failed"],
             "llm_calls": self.llm_call_count,
             "plan_time_s": round(self.plan_time_s, 3),
+            "error": "budget_exhausted" if budget_exhausted else "",
             "direct_step_rate": (
                 self.d_step_successes / self.d_step_attempts
                 if self.d_step_attempts > 0 else None
@@ -476,7 +499,11 @@ class KGAdaptAgent:
             current_room_id=current_room,
             open_container_ids=sorted(env.get_open_containers()) if hasattr(env, "get_open_containers") else [],
             semantic_anchor_prior=dict(anchor_belief.particles),
-            max_candidate_states=min(8, max(1, len(memory_candidates) if memory_candidates else len(anchor_nodes))),
+            max_candidate_states=max(
+                1,
+                len(anchor_nodes),
+                len(memory_candidates),
+            ),
             camera_coverage=self.camera_coverage,
             distance_cost_scale=self.distance_cost_scale,
             max_cumulative_distance_m=self.max_search_distance_m,

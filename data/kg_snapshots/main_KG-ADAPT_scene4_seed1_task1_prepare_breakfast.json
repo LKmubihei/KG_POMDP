@@ -1,0 +1,1568 @@
+{
+  "current_task": 1,
+  "nodes": [
+    {
+      "id": "0",
+      "type": "object",
+      "certainty": 1.0,
+      "attributes": {
+        "category": "house",
+        "subtype": "object"
+      }
+    },
+    {
+      "id": "1",
+      "type": "location",
+      "certainty": 1.0,
+      "attributes": {
+        "category": "room",
+        "subtype": "room",
+        "room_type": "Bedroom"
+      }
+    },
+    {
+      "id": "2",
+      "type": "location",
+      "certainty": 1.0,
+      "attributes": {
+        "category": "room",
+        "subtype": "room",
+        "room_type": "Bathroom"
+      }
+    },
+    {
+      "id": "3",
+      "type": "location",
+      "certainty": 1.0,
+      "attributes": {
+        "category": "room",
+        "subtype": "room",
+        "room_type": "Kitchen"
+      }
+    },
+    {
+      "id": "4",
+      "type": "location",
+      "certainty": 1.0,
+      "attributes": {
+        "category": "room",
+        "subtype": "room",
+        "room_type": "LivingRoom"
+      }
+    },
+    {
+      "id": "5",
+      "type": "location",
+      "certainty": 1.0,
+      "attributes": {
+        "category": "Bed",
+        "subtype": "receptacle"
+      }
+    },
+    {
+      "id": "10",
+      "type": "location",
+      "certainty": 1.0,
+      "attributes": {
+        "category": "Dresser",
+        "subtype": "receptacle"
+      }
+    },
+    {
+      "id": "15",
+      "type": "location",
+      "certainty": 1.0,
+      "attributes": {
+        "category": "DiningTable",
+        "subtype": "receptacle"
+      }
+    },
+    {
+      "id": "21",
+      "type": "object",
+      "certainty": 1.0,
+      "attributes": {
+        "category": "Chair",
+        "subtype": "object"
+      }
+    },
+    {
+      "id": "22",
+      "type": "location",
+      "certainty": 1.0,
+      "attributes": {
+        "category": "Desk",
+        "subtype": "receptacle"
+      }
+    },
+    {
+      "id": "29",
+      "type": "location",
+      "certainty": 1.0,
+      "attributes": {
+        "category": "Bed",
+        "subtype": "receptacle"
+      }
+    },
+    {
+      "id": "34",
+      "type": "location",
+      "certainty": 1.0,
+      "attributes": {
+        "category": "Toilet",
+        "subtype": "receptacle"
+      }
+    },
+    {
+      "id": "37",
+      "type": "object",
+      "certainty": 1.0,
+      "attributes": {
+        "category": "Sink",
+        "subtype": "object"
+      }
+    },
+    {
+      "id": "39",
+      "type": "location",
+      "certainty": 1.0,
+      "attributes": {
+        "category": "GarbageCan",
+        "subtype": "receptacle"
+      }
+    },
+    {
+      "id": "41",
+      "type": "location",
+      "certainty": 1.0,
+      "attributes": {
+        "category": "CounterTop",
+        "subtype": "receptacle"
+      }
+    },
+    {
+      "id": "55",
+      "type": "location",
+      "certainty": 1.0,
+      "attributes": {
+        "category": "DiningTable",
+        "subtype": "receptacle"
+      }
+    },
+    {
+      "id": "63",
+      "type": "object",
+      "certainty": 1.0,
+      "attributes": {
+        "category": "Chair",
+        "subtype": "object"
+      }
+    },
+    {
+      "id": "64",
+      "type": "object",
+      "certainty": 1.0,
+      "attributes": {
+        "category": "Fridge",
+        "subtype": "object"
+      }
+    },
+    {
+      "id": "69",
+      "type": "location",
+      "certainty": 1.0,
+      "attributes": {
+        "category": "Safe",
+        "subtype": "receptacle"
+      }
+    },
+    {
+      "id": "71",
+      "type": "location",
+      "certainty": 1.0,
+      "attributes": {
+        "category": "DiningTable",
+        "subtype": "receptacle"
+      }
+    },
+    {
+      "id": "80",
+      "type": "location",
+      "certainty": 1.0,
+      "attributes": {
+        "category": "Sofa",
+        "subtype": "receptacle"
+      }
+    },
+    {
+      "id": "82",
+      "type": "object",
+      "certainty": 1.0,
+      "attributes": {
+        "category": "DogBed",
+        "subtype": "object"
+      }
+    },
+    {
+      "id": "83",
+      "type": "object",
+      "certainty": 1.0,
+      "attributes": {
+        "category": "Television",
+        "subtype": "object"
+      }
+    },
+    {
+      "id": "84",
+      "type": "object",
+      "certainty": 1.0,
+      "attributes": {
+        "category": "Television",
+        "subtype": "object"
+      }
+    },
+    {
+      "id": "85",
+      "type": "object",
+      "certainty": 1.0,
+      "attributes": {
+        "category": "Painting",
+        "subtype": "object"
+      }
+    },
+    {
+      "id": "86",
+      "type": "object",
+      "certainty": 1.0,
+      "attributes": {
+        "category": "Painting",
+        "subtype": "object"
+      }
+    },
+    {
+      "id": "87",
+      "type": "object",
+      "certainty": 1.0,
+      "attributes": {
+        "category": "Painting",
+        "subtype": "object"
+      }
+    },
+    {
+      "id": "88",
+      "type": "object",
+      "certainty": 1.0,
+      "attributes": {
+        "category": "Painting",
+        "subtype": "object"
+      }
+    },
+    {
+      "id": "89",
+      "type": "object",
+      "certainty": 1.0,
+      "attributes": {
+        "category": "Painting",
+        "subtype": "object"
+      }
+    },
+    {
+      "id": "90",
+      "type": "object",
+      "certainty": 1.0,
+      "attributes": {
+        "category": "Painting",
+        "subtype": "object"
+      }
+    },
+    {
+      "id": "91",
+      "type": "object",
+      "certainty": 1.0,
+      "attributes": {
+        "category": "Painting",
+        "subtype": "object"
+      }
+    },
+    {
+      "id": "92",
+      "type": "object",
+      "certainty": 1.0,
+      "attributes": {
+        "category": "Painting",
+        "subtype": "object"
+      }
+    },
+    {
+      "id": "93",
+      "type": "object",
+      "certainty": 1.0,
+      "attributes": {
+        "category": "Painting",
+        "subtype": "object"
+      }
+    },
+    {
+      "id": "94",
+      "type": "object",
+      "certainty": 1.0,
+      "attributes": {
+        "category": "Painting",
+        "subtype": "object"
+      }
+    },
+    {
+      "id": "6",
+      "type": "object",
+      "certainty": 1.0,
+      "attributes": {
+        "category": "Pillow",
+        "subtype": "object"
+      }
+    },
+    {
+      "id": "9",
+      "type": "object",
+      "certainty": 1.0,
+      "attributes": {
+        "category": "Box",
+        "subtype": "object"
+      }
+    },
+    {
+      "id": "11",
+      "type": "object",
+      "certainty": 1.0,
+      "attributes": {
+        "category": "TissueBox",
+        "subtype": "object"
+      }
+    },
+    {
+      "id": "14",
+      "type": "object",
+      "certainty": 1.0,
+      "attributes": {
+        "category": "KeyChain",
+        "subtype": "object"
+      }
+    },
+    {
+      "id": "16",
+      "type": "object",
+      "certainty": 1.0,
+      "attributes": {
+        "category": "Laptop",
+        "subtype": "object"
+      }
+    },
+    {
+      "id": "20",
+      "type": "object",
+      "certainty": 1.0,
+      "attributes": {
+        "category": "Vase",
+        "subtype": "object"
+      }
+    },
+    {
+      "id": "23",
+      "type": "object",
+      "certainty": 1.0,
+      "attributes": {
+        "category": "Bowl",
+        "subtype": "object"
+      }
+    },
+    {
+      "id": "26",
+      "type": "object",
+      "certainty": 1.0,
+      "attributes": {
+        "category": "DeskLamp",
+        "subtype": "object"
+      }
+    },
+    {
+      "id": "27",
+      "type": "object",
+      "certainty": 1.0,
+      "attributes": {
+        "category": "KeyChain",
+        "subtype": "object"
+      }
+    },
+    {
+      "id": "33",
+      "type": "object",
+      "certainty": 1.0,
+      "attributes": {
+        "category": "Box",
+        "subtype": "object"
+      }
+    },
+    {
+      "id": "48",
+      "type": "object",
+      "certainty": 1.0,
+      "attributes": {
+        "category": "SoapBottle",
+        "subtype": "object"
+      }
+    },
+    {
+      "id": "56",
+      "type": "object",
+      "certainty": 1.0,
+      "attributes": {
+        "category": "CreditCard",
+        "subtype": "object"
+      }
+    },
+    {
+      "id": "59",
+      "type": "object",
+      "certainty": 1.0,
+      "attributes": {
+        "category": "Bowl",
+        "subtype": "object"
+      }
+    },
+    {
+      "id": "61",
+      "type": "object",
+      "certainty": 1.0,
+      "attributes": {
+        "category": "Vase",
+        "subtype": "object"
+      }
+    },
+    {
+      "id": "62",
+      "type": "object",
+      "certainty": 1.0,
+      "attributes": {
+        "category": "Statue",
+        "subtype": "object"
+      }
+    },
+    {
+      "id": "67",
+      "type": "object",
+      "certainty": 1.0,
+      "attributes": {
+        "category": "Statue",
+        "subtype": "object"
+      }
+    },
+    {
+      "id": "68",
+      "type": "object",
+      "certainty": 1.0,
+      "attributes": {
+        "category": "Apple",
+        "subtype": "object"
+      }
+    },
+    {
+      "id": "72",
+      "type": "object",
+      "certainty": 1.0,
+      "attributes": {
+        "category": "Box",
+        "subtype": "object"
+      }
+    },
+    {
+      "id": "73",
+      "type": "object",
+      "certainty": 1.0,
+      "attributes": {
+        "category": "Box",
+        "subtype": "object"
+      }
+    },
+    {
+      "id": "74",
+      "type": "object",
+      "certainty": 1.0,
+      "attributes": {
+        "category": "Bowl",
+        "subtype": "object"
+      }
+    },
+    {
+      "id": "75",
+      "type": "object",
+      "certainty": 1.0,
+      "attributes": {
+        "category": "KeyChain",
+        "subtype": "object"
+      }
+    },
+    {
+      "id": "76",
+      "type": "object",
+      "certainty": 1.0,
+      "attributes": {
+        "category": "Statue",
+        "subtype": "object"
+      }
+    },
+    {
+      "id": "79",
+      "type": "object",
+      "certainty": 1.0,
+      "attributes": {
+        "category": "Book",
+        "subtype": "object"
+      }
+    },
+    {
+      "id": "60",
+      "type": "object",
+      "certainty": 1.0,
+      "attributes": {
+        "category": "Bottle",
+        "subtype": "object"
+      }
+    },
+    {
+      "id": "43",
+      "type": "object",
+      "certainty": 1.0,
+      "attributes": {
+        "category": "Pot",
+        "subtype": "object"
+      }
+    },
+    {
+      "id": "49",
+      "type": "object",
+      "certainty": 1.0,
+      "attributes": {
+        "category": "Bread",
+        "subtype": "object"
+      }
+    },
+    {
+      "id": "58",
+      "type": "object",
+      "certainty": 1.0,
+      "attributes": {
+        "category": "Bread",
+        "subtype": "object"
+      }
+    }
+  ],
+  "edges": [
+    {
+      "src": "1",
+      "dst": "0",
+      "relation": "on",
+      "weight": 1.0,
+      "source": "observed",
+      "memory_confidence": 1.0,
+      "evidence_alpha": 9.0,
+      "evidence_beta": 1.0,
+      "last_observed_task": 0,
+      "last_decay_task": 0,
+      "last_observation_confidence": 1.0,
+      "times_verified": 0,
+      "times_failed": 0,
+      "last_failed_task": null
+    },
+    {
+      "src": "2",
+      "dst": "0",
+      "relation": "on",
+      "weight": 1.0,
+      "source": "observed",
+      "memory_confidence": 1.0,
+      "evidence_alpha": 9.0,
+      "evidence_beta": 1.0,
+      "last_observed_task": 0,
+      "last_decay_task": 0,
+      "last_observation_confidence": 1.0,
+      "times_verified": 0,
+      "times_failed": 0,
+      "last_failed_task": null
+    },
+    {
+      "src": "3",
+      "dst": "0",
+      "relation": "on",
+      "weight": 1.0,
+      "source": "observed",
+      "memory_confidence": 1.0,
+      "evidence_alpha": 9.0,
+      "evidence_beta": 1.0,
+      "last_observed_task": 0,
+      "last_decay_task": 0,
+      "last_observation_confidence": 1.0,
+      "times_verified": 0,
+      "times_failed": 0,
+      "last_failed_task": null
+    },
+    {
+      "src": "4",
+      "dst": "0",
+      "relation": "on",
+      "weight": 1.0,
+      "source": "observed",
+      "memory_confidence": 1.0,
+      "evidence_alpha": 9.0,
+      "evidence_beta": 1.0,
+      "last_observed_task": 0,
+      "last_decay_task": 0,
+      "last_observation_confidence": 1.0,
+      "times_verified": 0,
+      "times_failed": 0,
+      "last_failed_task": null
+    },
+    {
+      "src": "5",
+      "dst": "1",
+      "relation": "on",
+      "weight": 0.9762360742383358,
+      "source": "observed",
+      "memory_confidence": 0.9762360742383358,
+      "evidence_alpha": 41.080589294433594,
+      "evidence_beta": 1.0,
+      "last_observed_task": 1,
+      "last_decay_task": 1,
+      "last_observation_confidence": 0.8063307404518127,
+      "times_verified": 5,
+      "times_failed": 0,
+      "last_failed_task": null
+    },
+    {
+      "src": "10",
+      "dst": "1",
+      "relation": "on",
+      "weight": 1.0,
+      "source": "observed",
+      "memory_confidence": 1.0,
+      "evidence_alpha": 9.0,
+      "evidence_beta": 1.0,
+      "last_observed_task": 0,
+      "last_decay_task": 0,
+      "last_observation_confidence": 1.0,
+      "times_verified": 0,
+      "times_failed": 0,
+      "last_failed_task": null
+    },
+    {
+      "src": "15",
+      "dst": "1",
+      "relation": "on",
+      "weight": 0.9850322045143268,
+      "source": "observed",
+      "memory_confidence": 0.9850322045143268,
+      "evidence_alpha": 65.81010580062866,
+      "evidence_beta": 1.0,
+      "last_observed_task": 1,
+      "last_decay_task": 1,
+      "last_observation_confidence": 0.7529417276382446,
+      "times_verified": 8,
+      "times_failed": 0,
+      "last_failed_task": null
+    },
+    {
+      "src": "21",
+      "dst": "1",
+      "relation": "on",
+      "weight": 0.9840931995641424,
+      "source": "observed",
+      "memory_confidence": 0.9840931995641424,
+      "evidence_alpha": 61.86619386672974,
+      "evidence_beta": 1.0,
+      "last_observed_task": 1,
+      "last_decay_task": 1,
+      "last_observation_confidence": 0.9294642210006714,
+      "times_verified": 8,
+      "times_failed": 0,
+      "last_failed_task": null
+    },
+    {
+      "src": "22",
+      "dst": "1",
+      "relation": "on",
+      "weight": 0.9759432726816801,
+      "source": "observed",
+      "memory_confidence": 0.9759432726816801,
+      "evidence_alpha": 40.568413972854614,
+      "evidence_beta": 1.0,
+      "last_observed_task": 1,
+      "last_decay_task": 1,
+      "last_observation_confidence": 0.6549516916275024,
+      "times_verified": 6,
+      "times_failed": 0,
+      "last_failed_task": null
+    },
+    {
+      "src": "29",
+      "dst": "1",
+      "relation": "on",
+      "weight": 0.9762360742383358,
+      "source": "observed",
+      "memory_confidence": 0.9762360742383358,
+      "evidence_alpha": 41.080589294433594,
+      "evidence_beta": 1.0,
+      "last_observed_task": 1,
+      "last_decay_task": 1,
+      "last_observation_confidence": 0.8063307404518127,
+      "times_verified": 5,
+      "times_failed": 0,
+      "last_failed_task": null
+    },
+    {
+      "src": "34",
+      "dst": "2",
+      "relation": "on",
+      "weight": 0.9417759717884079,
+      "source": "observed",
+      "memory_confidence": 0.9417759717884079,
+      "evidence_alpha": 16.175039768218994,
+      "evidence_beta": 1.0,
+      "last_observed_task": 1,
+      "last_decay_task": 1,
+      "last_observation_confidence": 0.32343998551368713,
+      "times_verified": 2,
+      "times_failed": 0,
+      "last_failed_task": null
+    },
+    {
+      "src": "37",
+      "dst": "2",
+      "relation": "on",
+      "weight": 0.9481643280563505,
+      "source": "observed",
+      "memory_confidence": 0.9481643280563505,
+      "evidence_alpha": 25.608427739143373,
+      "evidence_beta": 1.4000000000000004,
+      "last_observed_task": 1,
+      "last_decay_task": 1,
+      "last_observation_confidence": 0.5501571297645569,
+      "times_verified": 6,
+      "times_failed": 0,
+      "last_failed_task": null
+    },
+    {
+      "src": "39",
+      "dst": "2",
+      "relation": "on",
+      "weight": 1.0,
+      "source": "observed",
+      "memory_confidence": 1.0,
+      "evidence_alpha": 9.0,
+      "evidence_beta": 1.0,
+      "last_observed_task": 0,
+      "last_decay_task": 0,
+      "last_observation_confidence": 1.0,
+      "times_verified": 0,
+      "times_failed": 0,
+      "last_failed_task": null
+    },
+    {
+      "src": "41",
+      "dst": "3",
+      "relation": "on",
+      "weight": 1.0,
+      "source": "observed",
+      "memory_confidence": 1.0,
+      "evidence_alpha": 9.0,
+      "evidence_beta": 1.0,
+      "last_observed_task": 0,
+      "last_decay_task": 0,
+      "last_observation_confidence": 1.0,
+      "times_verified": 0,
+      "times_failed": 0,
+      "last_failed_task": null
+    },
+    {
+      "src": "55",
+      "dst": "3",
+      "relation": "on",
+      "weight": 0.9850322045143268,
+      "source": "observed",
+      "memory_confidence": 0.9850322045143268,
+      "evidence_alpha": 65.81010580062866,
+      "evidence_beta": 1.0,
+      "last_observed_task": 1,
+      "last_decay_task": 1,
+      "last_observation_confidence": 0.7529417276382446,
+      "times_verified": 8,
+      "times_failed": 0,
+      "last_failed_task": null
+    },
+    {
+      "src": "63",
+      "dst": "3",
+      "relation": "on",
+      "weight": 0.9840931995641424,
+      "source": "observed",
+      "memory_confidence": 0.9840931995641424,
+      "evidence_alpha": 61.86619386672974,
+      "evidence_beta": 1.0,
+      "last_observed_task": 1,
+      "last_decay_task": 1,
+      "last_observation_confidence": 0.9294642210006714,
+      "times_verified": 8,
+      "times_failed": 0,
+      "last_failed_task": null
+    },
+    {
+      "src": "64",
+      "dst": "3",
+      "relation": "on",
+      "weight": 0.95,
+      "source": "observed",
+      "memory_confidence": 0.95,
+      "evidence_alpha": 8.6,
+      "evidence_beta": 1.4000000000000004,
+      "last_observed_task": 0,
+      "last_decay_task": 1,
+      "last_observation_confidence": 1.0,
+      "times_verified": 0,
+      "times_failed": 0,
+      "last_failed_task": null
+    },
+    {
+      "src": "69",
+      "dst": "3",
+      "relation": "on",
+      "weight": 1.0,
+      "source": "observed",
+      "memory_confidence": 1.0,
+      "evidence_alpha": 9.0,
+      "evidence_beta": 1.0,
+      "last_observed_task": 0,
+      "last_decay_task": 0,
+      "last_observation_confidence": 1.0,
+      "times_verified": 0,
+      "times_failed": 0,
+      "last_failed_task": null
+    },
+    {
+      "src": "71",
+      "dst": "4",
+      "relation": "on",
+      "weight": 0.9850322045143268,
+      "source": "observed",
+      "memory_confidence": 0.9850322045143268,
+      "evidence_alpha": 65.81010580062866,
+      "evidence_beta": 1.0,
+      "last_observed_task": 1,
+      "last_decay_task": 1,
+      "last_observation_confidence": 0.7529417276382446,
+      "times_verified": 8,
+      "times_failed": 0,
+      "last_failed_task": null
+    },
+    {
+      "src": "80",
+      "dst": "4",
+      "relation": "on",
+      "weight": 0.9804242651323838,
+      "source": "observed",
+      "memory_confidence": 0.9804242651323838,
+      "evidence_alpha": 50.08365058898926,
+      "evidence_beta": 1.0,
+      "last_observed_task": 1,
+      "last_decay_task": 1,
+      "last_observation_confidence": 0.5553152561187744,
+      "times_verified": 7,
+      "times_failed": 0,
+      "last_failed_task": null
+    },
+    {
+      "src": "82",
+      "dst": "4",
+      "relation": "on",
+      "weight": 0.95,
+      "source": "observed",
+      "memory_confidence": 0.95,
+      "evidence_alpha": 8.6,
+      "evidence_beta": 1.4000000000000004,
+      "last_observed_task": 0,
+      "last_decay_task": 1,
+      "last_observation_confidence": 1.0,
+      "times_verified": 0,
+      "times_failed": 0,
+      "last_failed_task": null
+    },
+    {
+      "src": "83",
+      "dst": "4",
+      "relation": "on",
+      "weight": 0.9828876712118625,
+      "source": "observed",
+      "memory_confidence": 0.9828876712118625,
+      "evidence_alpha": 57.43739986419678,
+      "evidence_beta": 1.0,
+      "last_observed_task": 1,
+      "last_decay_task": 1,
+      "last_observation_confidence": 0.955493688583374,
+      "times_verified": 8,
+      "times_failed": 0,
+      "last_failed_task": null
+    },
+    {
+      "src": "84",
+      "dst": "3",
+      "relation": "on",
+      "weight": 0.9828876712118625,
+      "source": "observed",
+      "memory_confidence": 0.9828876712118625,
+      "evidence_alpha": 57.43739986419678,
+      "evidence_beta": 1.0,
+      "last_observed_task": 1,
+      "last_decay_task": 1,
+      "last_observation_confidence": 0.955493688583374,
+      "times_verified": 8,
+      "times_failed": 0,
+      "last_failed_task": null
+    },
+    {
+      "src": "85",
+      "dst": "4",
+      "relation": "on",
+      "weight": 0.9817320606702847,
+      "source": "observed",
+      "memory_confidence": 0.9817320606702847,
+      "evidence_alpha": 53.74071168899536,
+      "evidence_beta": 1.0,
+      "last_observed_task": 1,
+      "last_decay_task": 1,
+      "last_observation_confidence": 0.7573394775390625,
+      "times_verified": 8,
+      "times_failed": 0,
+      "last_failed_task": null
+    },
+    {
+      "src": "86",
+      "dst": "4",
+      "relation": "on",
+      "weight": 0.9817320606702847,
+      "source": "observed",
+      "memory_confidence": 0.9817320606702847,
+      "evidence_alpha": 53.74071168899536,
+      "evidence_beta": 1.0,
+      "last_observed_task": 1,
+      "last_decay_task": 1,
+      "last_observation_confidence": 0.7573394775390625,
+      "times_verified": 8,
+      "times_failed": 0,
+      "last_failed_task": null
+    },
+    {
+      "src": "87",
+      "dst": "3",
+      "relation": "on",
+      "weight": 0.9817320606702847,
+      "source": "observed",
+      "memory_confidence": 0.9817320606702847,
+      "evidence_alpha": 53.74071168899536,
+      "evidence_beta": 1.0,
+      "last_observed_task": 1,
+      "last_decay_task": 1,
+      "last_observation_confidence": 0.7573394775390625,
+      "times_verified": 8,
+      "times_failed": 0,
+      "last_failed_task": null
+    },
+    {
+      "src": "88",
+      "dst": "3",
+      "relation": "on",
+      "weight": 0.9817320606702847,
+      "source": "observed",
+      "memory_confidence": 0.9817320606702847,
+      "evidence_alpha": 53.74071168899536,
+      "evidence_beta": 1.0,
+      "last_observed_task": 1,
+      "last_decay_task": 1,
+      "last_observation_confidence": 0.7573394775390625,
+      "times_verified": 8,
+      "times_failed": 0,
+      "last_failed_task": null
+    },
+    {
+      "src": "89",
+      "dst": "3",
+      "relation": "on",
+      "weight": 0.9817320606702847,
+      "source": "observed",
+      "memory_confidence": 0.9817320606702847,
+      "evidence_alpha": 53.74071168899536,
+      "evidence_beta": 1.0,
+      "last_observed_task": 1,
+      "last_decay_task": 1,
+      "last_observation_confidence": 0.7573394775390625,
+      "times_verified": 8,
+      "times_failed": 0,
+      "last_failed_task": null
+    },
+    {
+      "src": "90",
+      "dst": "3",
+      "relation": "on",
+      "weight": 0.9817320606702847,
+      "source": "observed",
+      "memory_confidence": 0.9817320606702847,
+      "evidence_alpha": 53.74071168899536,
+      "evidence_beta": 1.0,
+      "last_observed_task": 1,
+      "last_decay_task": 1,
+      "last_observation_confidence": 0.7573394775390625,
+      "times_verified": 8,
+      "times_failed": 0,
+      "last_failed_task": null
+    },
+    {
+      "src": "91",
+      "dst": "1",
+      "relation": "on",
+      "weight": 0.9817320606702847,
+      "source": "observed",
+      "memory_confidence": 0.9817320606702847,
+      "evidence_alpha": 53.74071168899536,
+      "evidence_beta": 1.0,
+      "last_observed_task": 1,
+      "last_decay_task": 1,
+      "last_observation_confidence": 0.7573394775390625,
+      "times_verified": 8,
+      "times_failed": 0,
+      "last_failed_task": null
+    },
+    {
+      "src": "92",
+      "dst": "1",
+      "relation": "on",
+      "weight": 0.9817320606702847,
+      "source": "observed",
+      "memory_confidence": 0.9817320606702847,
+      "evidence_alpha": 53.74071168899536,
+      "evidence_beta": 1.0,
+      "last_observed_task": 1,
+      "last_decay_task": 1,
+      "last_observation_confidence": 0.7573394775390625,
+      "times_verified": 8,
+      "times_failed": 0,
+      "last_failed_task": null
+    },
+    {
+      "src": "93",
+      "dst": "2",
+      "relation": "on",
+      "weight": 0.9817320606702847,
+      "source": "observed",
+      "memory_confidence": 0.9817320606702847,
+      "evidence_alpha": 53.74071168899536,
+      "evidence_beta": 1.0,
+      "last_observed_task": 1,
+      "last_decay_task": 1,
+      "last_observation_confidence": 0.7573394775390625,
+      "times_verified": 8,
+      "times_failed": 0,
+      "last_failed_task": null
+    },
+    {
+      "src": "94",
+      "dst": "2",
+      "relation": "on",
+      "weight": 0.9817320606702847,
+      "source": "observed",
+      "memory_confidence": 0.9817320606702847,
+      "evidence_alpha": 53.74071168899536,
+      "evidence_beta": 1.0,
+      "last_observed_task": 1,
+      "last_decay_task": 1,
+      "last_observation_confidence": 0.7573394775390625,
+      "times_verified": 8,
+      "times_failed": 0,
+      "last_failed_task": null
+    },
+    {
+      "src": "6",
+      "dst": "5",
+      "relation": "on",
+      "weight": 0.9767794032401457,
+      "source": "observed",
+      "memory_confidence": 0.9767794032401457,
+      "evidence_alpha": 42.06521534919739,
+      "evidence_beta": 1.0,
+      "last_observed_task": 1,
+      "last_decay_task": 1,
+      "last_observation_confidence": 0.6054627299308777,
+      "times_verified": 7,
+      "times_failed": 0,
+      "last_failed_task": null
+    },
+    {
+      "src": "9",
+      "dst": "5",
+      "relation": "on",
+      "weight": 0.9763634581315969,
+      "source": "observed",
+      "memory_confidence": 0.9763634581315969,
+      "evidence_alpha": 41.30737328529358,
+      "evidence_beta": 1.0,
+      "last_observed_task": 1,
+      "last_decay_task": 1,
+      "last_observation_confidence": 0.4425530731678009,
+      "times_verified": 6,
+      "times_failed": 0,
+      "last_failed_task": null
+    },
+    {
+      "src": "11",
+      "dst": "10",
+      "relation": "on",
+      "weight": 0.9631996468755788,
+      "source": "observed",
+      "memory_confidence": 0.9631996468755788,
+      "evidence_alpha": 26.173652291297913,
+      "evidence_beta": 1.0,
+      "last_observed_task": 1,
+      "last_decay_task": 1,
+      "last_observation_confidence": 0.2156376987695694,
+      "times_verified": 5,
+      "times_failed": 0,
+      "last_failed_task": null
+    },
+    {
+      "src": "14",
+      "dst": "10",
+      "relation": "on",
+      "weight": 0.9016220028374154,
+      "source": "observed",
+      "memory_confidence": 0.9016220028374154,
+      "evidence_alpha": 9.16487455368042,
+      "evidence_beta": 1.0,
+      "last_observed_task": 1,
+      "last_decay_task": 1,
+      "last_observation_confidence": 0.22949537634849548,
+      "times_verified": 3,
+      "times_failed": 0,
+      "last_failed_task": null
+    },
+    {
+      "src": "16",
+      "dst": "15",
+      "relation": "on",
+      "weight": 0.9695079428668828,
+      "source": "observed",
+      "memory_confidence": 0.9695079428668828,
+      "evidence_alpha": 31.79542589187622,
+      "evidence_beta": 1.0,
+      "last_observed_task": 1,
+      "last_decay_task": 1,
+      "last_observation_confidence": 0.6658188700675964,
+      "times_verified": 5,
+      "times_failed": 0,
+      "last_failed_task": null
+    },
+    {
+      "src": "20",
+      "dst": "15",
+      "relation": "on",
+      "weight": 0.9735950029552378,
+      "source": "observed",
+      "memory_confidence": 0.9735950029552378,
+      "evidence_alpha": 36.87161946296692,
+      "evidence_beta": 1.0,
+      "last_observed_task": 1,
+      "last_decay_task": 1,
+      "last_observation_confidence": 0.7324569225311279,
+      "times_verified": 7,
+      "times_failed": 0,
+      "last_failed_task": null
+    },
+    {
+      "src": "23",
+      "dst": "22",
+      "relation": "on",
+      "weight": 0.983607156765455,
+      "source": "observed",
+      "memory_confidence": 0.983607156765455,
+      "evidence_alpha": 60.002230405807495,
+      "evidence_beta": 1.0,
+      "last_observed_task": 1,
+      "last_decay_task": 1,
+      "last_observation_confidence": 0.8405211567878723,
+      "times_verified": 8,
+      "times_failed": 0,
+      "last_failed_task": null
+    },
+    {
+      "src": "26",
+      "dst": "22",
+      "relation": "on",
+      "weight": 0.9685444165175756,
+      "source": "observed",
+      "memory_confidence": 0.9685444165175756,
+      "evidence_alpha": 30.790858387947083,
+      "evidence_beta": 1.0,
+      "last_observed_task": 1,
+      "last_decay_task": 1,
+      "last_observation_confidence": 0.6571962833404541,
+      "times_verified": 7,
+      "times_failed": 0,
+      "last_failed_task": null
+    },
+    {
+      "src": "27",
+      "dst": "22",
+      "relation": "on",
+      "weight": 0.9016220028374154,
+      "source": "observed",
+      "memory_confidence": 0.9016220028374154,
+      "evidence_alpha": 9.16487455368042,
+      "evidence_beta": 1.0,
+      "last_observed_task": 1,
+      "last_decay_task": 1,
+      "last_observation_confidence": 0.22949537634849548,
+      "times_verified": 3,
+      "times_failed": 0,
+      "last_failed_task": null
+    },
+    {
+      "src": "33",
+      "dst": "29",
+      "relation": "on",
+      "weight": 0.9763634581315969,
+      "source": "observed",
+      "memory_confidence": 0.9763634581315969,
+      "evidence_alpha": 41.30737328529358,
+      "evidence_beta": 1.0,
+      "last_observed_task": 1,
+      "last_decay_task": 1,
+      "last_observation_confidence": 0.4425530731678009,
+      "times_verified": 6,
+      "times_failed": 0,
+      "last_failed_task": null
+    },
+    {
+      "src": "48",
+      "dst": "41",
+      "relation": "on",
+      "weight": 0.9658148375314273,
+      "source": "observed",
+      "memory_confidence": 0.9658148375314273,
+      "evidence_alpha": 28.25245714187622,
+      "evidence_beta": 1.0,
+      "last_observed_task": 1,
+      "last_decay_task": 1,
+      "last_observation_confidence": 0.4954618811607361,
+      "times_verified": 6,
+      "times_failed": 0,
+      "last_failed_task": null
+    },
+    {
+      "src": "56",
+      "dst": "55",
+      "relation": "on",
+      "weight": 0.9688231873084514,
+      "source": "observed",
+      "memory_confidence": 0.9688231873084514,
+      "evidence_alpha": 31.075119733810425,
+      "evidence_beta": 1.0,
+      "last_observed_task": 1,
+      "last_decay_task": 1,
+      "last_observation_confidence": 0.5366891026496887,
+      "times_verified": 6,
+      "times_failed": 0,
+      "last_failed_task": null
+    },
+    {
+      "src": "59",
+      "dst": "55",
+      "relation": "on",
+      "weight": 0.983607156765455,
+      "source": "observed",
+      "memory_confidence": 0.983607156765455,
+      "evidence_alpha": 60.002230405807495,
+      "evidence_beta": 1.0,
+      "last_observed_task": 1,
+      "last_decay_task": 1,
+      "last_observation_confidence": 0.8405211567878723,
+      "times_verified": 8,
+      "times_failed": 0,
+      "last_failed_task": null
+    },
+    {
+      "src": "61",
+      "dst": "55",
+      "relation": "on",
+      "weight": 0.9735950029552378,
+      "source": "observed",
+      "memory_confidence": 0.9735950029552378,
+      "evidence_alpha": 36.87161946296692,
+      "evidence_beta": 1.0,
+      "last_observed_task": 1,
+      "last_decay_task": 1,
+      "last_observation_confidence": 0.7324569225311279,
+      "times_verified": 7,
+      "times_failed": 0,
+      "last_failed_task": null
+    },
+    {
+      "src": "62",
+      "dst": "55",
+      "relation": "on",
+      "weight": 0.981027285969213,
+      "source": "observed",
+      "memory_confidence": 0.981027285969213,
+      "evidence_alpha": 51.70727205276489,
+      "evidence_beta": 1.0,
+      "last_observed_task": 1,
+      "last_decay_task": 1,
+      "last_observation_confidence": 0.784522533416748,
+      "times_verified": 7,
+      "times_failed": 0,
+      "last_failed_task": null
+    },
+    {
+      "src": "67",
+      "dst": "66",
+      "relation": "on",
+      "weight": 0.981027285969213,
+      "source": "observed",
+      "memory_confidence": 0.981027285969213,
+      "evidence_alpha": 51.70727205276489,
+      "evidence_beta": 1.0,
+      "last_observed_task": 1,
+      "last_decay_task": 1,
+      "last_observation_confidence": 0.784522533416748,
+      "times_verified": 7,
+      "times_failed": 0,
+      "last_failed_task": null
+    },
+    {
+      "src": "68",
+      "dst": "66",
+      "relation": "on",
+      "weight": 0.16322475579750728,
+      "source": "observed",
+      "memory_confidence": 0.16322475579750728,
+      "evidence_alpha": 4.2914087772369385,
+      "evidence_beta": 22.0,
+      "last_observed_task": 1,
+      "last_decay_task": 1,
+      "last_observation_confidence": 0.2864260971546173,
+      "times_verified": 1,
+      "times_failed": 0,
+      "last_failed_task": null
+    },
+    {
+      "src": "72",
+      "dst": "71",
+      "relation": "on",
+      "weight": 0.9763634581315969,
+      "source": "observed",
+      "memory_confidence": 0.9763634581315969,
+      "evidence_alpha": 41.30737328529358,
+      "evidence_beta": 1.0,
+      "last_observed_task": 1,
+      "last_decay_task": 1,
+      "last_observation_confidence": 0.4425530731678009,
+      "times_verified": 6,
+      "times_failed": 0,
+      "last_failed_task": null
+    },
+    {
+      "src": "73",
+      "dst": "71",
+      "relation": "on",
+      "weight": 0.9763634581315969,
+      "source": "observed",
+      "memory_confidence": 0.9763634581315969,
+      "evidence_alpha": 41.30737328529358,
+      "evidence_beta": 1.0,
+      "last_observed_task": 1,
+      "last_decay_task": 1,
+      "last_observation_confidence": 0.4425530731678009,
+      "times_verified": 6,
+      "times_failed": 0,
+      "last_failed_task": null
+    },
+    {
+      "src": "74",
+      "dst": "71",
+      "relation": "on",
+      "weight": 0.983607156765455,
+      "source": "observed",
+      "memory_confidence": 0.983607156765455,
+      "evidence_alpha": 60.002230405807495,
+      "evidence_beta": 1.0,
+      "last_observed_task": 1,
+      "last_decay_task": 1,
+      "last_observation_confidence": 0.8405211567878723,
+      "times_verified": 8,
+      "times_failed": 0,
+      "last_failed_task": null
+    },
+    {
+      "src": "75",
+      "dst": "71",
+      "relation": "on",
+      "weight": 0.9016220028374154,
+      "source": "observed",
+      "memory_confidence": 0.9016220028374154,
+      "evidence_alpha": 9.16487455368042,
+      "evidence_beta": 1.0,
+      "last_observed_task": 1,
+      "last_decay_task": 1,
+      "last_observation_confidence": 0.22949537634849548,
+      "times_verified": 3,
+      "times_failed": 0,
+      "last_failed_task": null
+    },
+    {
+      "src": "76",
+      "dst": "71",
+      "relation": "on",
+      "weight": 0.981027285969213,
+      "source": "observed",
+      "memory_confidence": 0.981027285969213,
+      "evidence_alpha": 51.70727205276489,
+      "evidence_beta": 1.0,
+      "last_observed_task": 1,
+      "last_decay_task": 1,
+      "last_observation_confidence": 0.784522533416748,
+      "times_verified": 7,
+      "times_failed": 0,
+      "last_failed_task": null
+    },
+    {
+      "src": "79",
+      "dst": "71",
+      "relation": "on",
+      "weight": 0.9768709230270755,
+      "source": "observed",
+      "memory_confidence": 0.9768709230270755,
+      "evidence_alpha": 42.235620737075806,
+      "evidence_beta": 1.0,
+      "last_observed_task": 1,
+      "last_decay_task": 1,
+      "last_observation_confidence": 0.26538801193237305,
+      "times_verified": 7,
+      "times_failed": 0,
+      "last_failed_task": null
+    },
+    {
+      "src": "60",
+      "dst": "55",
+      "relation": "on",
+      "weight": 0.9596480425254562,
+      "source": "observed",
+      "memory_confidence": 0.9596480425254562,
+      "evidence_alpha": 23.78194522857666,
+      "evidence_beta": 1.0,
+      "last_observed_task": 1,
+      "last_decay_task": 1,
+      "last_observation_confidence": 0.7801775932312012,
+      "times_verified": 4,
+      "times_failed": 0,
+      "last_failed_task": null
+    },
+    {
+      "src": "68",
+      "dst": "54",
+      "relation": "on",
+      "weight": 0.9794120087479171,
+      "source": "observed",
+      "memory_confidence": 0.9794120087479171,
+      "evidence_alpha": 47.572004318237305,
+      "evidence_beta": 1.0,
+      "last_observed_task": 1,
+      "last_decay_task": 1,
+      "last_observation_confidence": 0.8620905876159668,
+      "times_verified": 7,
+      "times_failed": 0,
+      "last_failed_task": null
+    },
+    {
+      "src": "54",
+      "dst": "41",
+      "relation": "on",
+      "weight": 0.95,
+      "source": "observed",
+      "memory_confidence": 0.95,
+      "evidence_alpha": 19.0,
+      "evidence_beta": 1.0,
+      "last_observed_task": 1,
+      "last_decay_task": 1,
+      "last_observation_confidence": 1.0,
+      "times_verified": 2,
+      "times_failed": 0,
+      "last_failed_task": null
+    },
+    {
+      "src": "43",
+      "dst": "41",
+      "relation": "on",
+      "weight": 0.9089202184392615,
+      "source": "observed",
+      "memory_confidence": 0.9089202184392615,
+      "evidence_alpha": 9.979385137557983,
+      "evidence_beta": 1.0,
+      "last_observed_task": 1,
+      "last_decay_task": 1,
+      "last_observation_confidence": 0.47242823243141174,
+      "times_verified": 2,
+      "times_failed": 0,
+      "last_failed_task": null
+    },
+    {
+      "src": "49",
+      "dst": "41",
+      "relation": "on",
+      "weight": 0.8985179811700382,
+      "source": "observed",
+      "memory_confidence": 0.8985179811700382,
+      "evidence_alpha": 8.853962421417236,
+      "evidence_beta": 1.0,
+      "last_observed_task": 1,
+      "last_decay_task": 1,
+      "last_observation_confidence": 0.41242340207099915,
+      "times_verified": 2,
+      "times_failed": 0,
+      "last_failed_task": null
+    },
+    {
+      "src": "58",
+      "dst": "55",
+      "relation": "on",
+      "weight": 0.39417937259500213,
+      "source": "observed",
+      "memory_confidence": 0.39417937259500213,
+      "evidence_alpha": 4.554575204849243,
+      "evidence_beta": 7.0,
+      "last_observed_task": 1,
+      "last_decay_task": 1,
+      "last_observation_confidence": 0.3193219006061554,
+      "times_verified": 1,
+      "times_failed": 0,
+      "last_failed_task": null
+    },
+    {
+      "src": "58",
+      "dst": "54",
+      "relation": "on",
+      "weight": 0.934637905045172,
+      "source": "observed",
+      "memory_confidence": 0.934637905045172,
+      "evidence_alpha": 14.299387216567993,
+      "evidence_beta": 1.0,
+      "last_observed_task": 1,
+      "last_decay_task": 1,
+      "last_observation_confidence": 0.41242340207099915,
+      "times_verified": 2,
+      "times_failed": 0,
+      "last_failed_task": null
+    }
+  ]
+}

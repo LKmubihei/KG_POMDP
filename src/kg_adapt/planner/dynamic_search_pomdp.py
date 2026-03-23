@@ -109,7 +109,7 @@ class DynamicSearchPOMDP(DiscreteActionsEnvironment):
         p_detect = float(action_spec.get("p_detect", self._compiled.metadata.get("camera_coverage", 0.32)))
         action_type = action_spec.get("action_type", "inspect_anchor")
         if action_type == "abort_local":
-            return 0.0  # neutral exit; better than cycling through depleted anchors
+            return -float(self._compiled.metadata.get("abort_cost", 0.0))
         visit_cost = {
             "inspect_anchor": 0.5,
             "open_container": 0.8,

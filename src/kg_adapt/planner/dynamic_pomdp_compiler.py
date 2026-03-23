@@ -8,7 +8,10 @@ from kg_adapt.kg.graph import KnowledgeGraph
 __all__ = ["SearchContext", "CompiledPOMDP", "DynamicPOMDPCompiler"]
 
 # Epsilon probability mass reserved for the "object not in any KG candidate" state.
-_OUT_EPSILON = 0.10
+# Use a much smaller epsilon when the KG already has memory candidates: in that
+# regime a single local miss should not immediately push the planner to abort.
+_OUT_EPSILON_MEMORY = 0.02
+_OUT_EPSILON_SEMANTIC = 0.10
 
 
 @dataclass
@@ -26,6 +29,7 @@ class SearchContext:
     visited_anchor_ids: List[str] = field(default_factory=list)
     failed_anchor_ids: List[str] = field(default_factory=list)
     anchor_visit_counts: Dict[str, int] = field(default_factory=dict)
+    anchor_miss_counts: Dict[str, int] = field(default_factory=dict)
     max_candidate_states: int = 8
     camera_coverage: float = 0.32
     distance_cost_scale: float = 1.0
@@ -47,12 +51,13 @@ class CompiledPOMDP:
 
 
 class DynamicPOMDPCompiler:
-    """Compile a minimal local MOMDP from the current persistent KG state.
+    """Compile a single local MOMDP for one target object search episode.
 
     The hidden variable is exclusively *which anchor contains the target object*.
     Room navigation is an execution detail, not a planning decision: going to a
     room produces no direct observation update, so it must not appear as a POMDP
-    action.
+    action. The support set is compiled once from the union of KG memory
+    candidates and LLM-derived semantic anchor prior.
 
     Action space
     ~~~~~~~~~~~~
@@ -65,9 +70,10 @@ class DynamicPOMDPCompiler:
     * One state per KG candidate anchor (filtered by prior score and past failures)
     * One ``out_of_support`` state (object not in any known anchor)
 
-    The ``out_of_support`` state accumulates probability as anchors are ruled out.
-    When POMCP prefers ``abort_local`` (its only useful action for that state),
-    the backend terminates the search.
+    The ``out_of_support`` state captures residual mass not explained by the
+    compiled anchor support. Belief is updated online during execution, but the
+    state/action support itself remains fixed for the duration of one object
+    search episode.
     """
 
     INSPECT_PREFIX = "inspect_anchor::"
@@ -107,53 +113,63 @@ class DynamicPOMDPCompiler:
         ctx: SearchContext,
         env: Any,
     ) -> Optional[CompiledPOMDP]:
-        """Compile an anchor-level local MOMDP from current KG candidates."""
+        """Compile an anchor-level local MOMDP from KG memory + semantic prior."""
         candidates = kg.candidate_locations(ctx.object_id)
         failed = set(ctx.failed_anchor_ids)
-        raw_belief: Dict[str, float]
+        raw_belief: Dict[str, float] = {}
         candidate_states: List[str]
-        if candidates:
-            filtered = [
-                (edge, score)
-                for edge, score in candidates
-                if edge.dst not in failed and score > 0.05
-            ]
-            if not filtered:
-                return None
-            candidate_states = [
-                edge.dst for edge, _score in filtered[: ctx.max_candidate_states]
-            ]
-            raw_belief = {
-                edge.dst: score
-                for edge, score in filtered[: ctx.max_candidate_states]
-            }
-        else:
-            ranked_anchor_ids = [
-                anchor_id
-                for anchor_id, score in sorted(
-                    ctx.semantic_anchor_prior.items(),
-                    key=lambda item: (-item[1], item[0]),
-                )
-                if score > 0.0 and anchor_id not in failed
-            ]
-            if not ranked_anchor_ids:
-                return None
-            candidate_states = ranked_anchor_ids[: ctx.max_candidate_states]
-            raw_belief = {
-                anchor_id: float(ctx.semantic_anchor_prior.get(anchor_id, 0.0))
-                for anchor_id in candidate_states
-            }
+        has_memory_candidates = bool(candidates)
+        memory_scores: Dict[str, float] = {}
+        semantic_scores: Dict[str, float] = {
+            anchor_id: float(score)
+            for anchor_id, score in ctx.semantic_anchor_prior.items()
+            if float(score) > 0.0 and anchor_id not in failed
+        }
+        for edge, score in candidates:
+            if edge.dst in failed or score <= 0.05:
+                continue
+            memory_scores[edge.dst] = max(memory_scores.get(edge.dst, 0.0), float(score))
+
+        support_ids = set(memory_scores) | set(semantic_scores)
+        if not support_ids:
+            return None
+
+        ranked_support = sorted(
+            support_ids,
+            key=lambda anchor_id: (
+                -(
+                    (0.75 * memory_scores.get(anchor_id, 0.0))
+                    + (0.25 * semantic_scores.get(anchor_id, 0.0))
+                ),
+                anchor_id,
+            ),
+        )
+        candidate_states = ranked_support[: ctx.max_candidate_states]
+        for anchor_id in candidate_states:
+            mem = memory_scores.get(anchor_id, 0.0)
+            sem = semantic_scores.get(anchor_id, 0.0)
+            if mem > 0.0 and sem > 0.0:
+                raw_belief[anchor_id] = 0.75 * mem + 0.25 * sem
+            elif mem > 0.0:
+                raw_belief[anchor_id] = mem
+            elif sem > 0.0:
+                raw_belief[anchor_id] = sem
+            else:
+                raw_belief[anchor_id] = 1.0
         normalised = self._normalise(raw_belief)
         if not normalised:
             return None
 
-        # Reserve _OUT_EPSILON for the out_of_support escape state so that the
+        out_epsilon = (
+            _OUT_EPSILON_MEMORY if has_memory_candidates else _OUT_EPSILON_SEMANTIC
+        )
+        # Reserve a small epsilon for the out_of_support escape state so that the
         # planner can always elect to abort rather than cycle through known-bad
         # anchors indefinitely.
         initial_belief: Dict[str, float] = {
-            sid: val * (1.0 - _OUT_EPSILON) for sid, val in normalised.items()
+            sid: val * (1.0 - out_epsilon) for sid, val in normalised.items()
         }
-        initial_belief[self.OUT_OF_SUPPORT] = _OUT_EPSILON
+        initial_belief[self.OUT_OF_SUPPORT] = out_epsilon
 
         action_map: Dict[str, Dict[str, Any]] = {}
         for state_id in candidate_states:
@@ -231,6 +247,8 @@ class DynamicPOMDPCompiler:
                 "camera_coverage": ctx.camera_coverage,
                 "failed_anchor_ids": list(ctx.failed_anchor_ids),
                 "distance_cost_scale": ctx.distance_cost_scale,
+                "has_memory_candidates": has_memory_candidates,
+                "abort_cost": 10.0 if has_memory_candidates else 2.0,
             },
         )
 

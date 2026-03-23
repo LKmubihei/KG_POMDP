@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import math
+from types import SimpleNamespace
 from typing import Any, Dict, List, Optional
 
 from kg_adapt.env.observation import Observation
@@ -27,11 +28,11 @@ _CONTAINER_FALLBACK_CONFIDENCE = 0.35
 _SCAN_POSITION_EPS = 0.15
 _SCAN_VIEW_PROFILES = {
     "surface_large": {
-        "radius": 0.95,
-        "radius_max": 1.55,
-        "view_angles": [0, 120, 240],
-        "yaw_offsets": [-12, 12],
-        "horizons": [18.0, 40.0, 62.0],
+        "radius": 0.8,
+        "radius_max": 1.45,
+        "view_angles": [0, 90, 180, 270],
+        "yaw_offsets": [-18, 0, 18],
+        "horizons": [20.0, 42.0, 62.0, 78.0],
     },
     "surface_soft": {
         "radius": 1.2,
@@ -88,6 +89,29 @@ _VERTICAL_SURFACE_CATEGORIES = {
 _BASIN_SURFACE_CATEGORIES = {
     "Sink", "SinkBasin", "Bathtub", "Toilet", "GarbageCan",
 }
+
+
+def _install_controller_step_budget(
+    controller: Any,
+    max_controller_steps: Optional[int],
+    counter_ref: Optional[Dict[str, int]] = None,
+) -> Dict[str, int]:
+    """Wrap ``controller.step`` with a shared budget counter."""
+    if counter_ref is None:
+        counter_ref = {"count": 0}
+    orig_step = controller.step
+
+    def _budgeted_step(*args, **kwargs):
+        if (
+            max_controller_steps is not None
+            and counter_ref["count"] >= max_controller_steps
+        ):
+            raise RuntimeError("budget_exhausted")
+        counter_ref["count"] += 1
+        return orig_step(*args, **kwargs)
+
+    controller.step = _budgeted_step
+    return counter_ref
 
 
 def _node_type(category: str) -> str:
@@ -192,7 +216,8 @@ class AI2THOREnv:
                  n_scan_positions: int = 16,
                  scan_radius: float = 4.0,
                  use_detic: bool = False,
-                 detic_score_thresh: float = 0.2) -> None:
+                 detic_score_thresh: float = 0.2,
+                 max_controller_steps: Optional[int] = None) -> None:
         self.file_dir = file_dir
         self.scene_id = scene_id
         self._proc_env: Optional[Any] = None
@@ -201,6 +226,8 @@ class AI2THOREnv:
         self._current_room_id: Optional[str] = None
         self._open_containers: set = set()
         self.total_distance_traveled: float = 0.0  # cumulative metres navigated
+        self.max_controller_steps = max_controller_steps
+        self._controller_step_counter: Dict[str, int] = {"count": 0}
         # Multi-position scan parameters
         self.n_scan_positions = n_scan_positions   # positions per room visit
         self.scan_radius = scan_radius             # max distance from room center (m)
@@ -220,10 +247,15 @@ class AI2THOREnv:
         """Collect visible object ids from one AI2-THOR event."""
         if event is None:
             return
+        metadata = getattr(event, "metadata", {}) or {}
+        if not metadata.get("lastActionSuccess", True):
+            return
         if self._use_detic and self._detic is not None:
             import cv2 as _cv2
 
-            frame = event.frame
+            frame = getattr(event, "frame", None)
+            if frame is None:
+                return
             bgr = _cv2.cvtColor(frame, _cv2.COLOR_RGB2BGR)
             if bgr.shape[0] < 400:
                 bgr = _cv2.resize(bgr, (600, 600), interpolation=_cv2.INTER_LINEAR)
@@ -244,7 +276,7 @@ class AI2THOREnv:
             for cat, score in surface_cats.items():
                 if score > detected_cats.get(cat, 0.0):
                     detected_cats[cat] = score
-            for obj in event.metadata["objects"]:
+            for obj in metadata.get("objects", []):
                 cat = obj.get("objectType", "")
                 if cat in detected_cats:
                     aid = obj["objectId"]
@@ -255,9 +287,19 @@ class AI2THOREnv:
         else:
             visible_ai2thor_ids.update(
                 obj["objectId"]
-                for obj in event.metadata["objects"]
+                for obj in metadata.get("objects", [])
                 if obj.get("visible")
             )
+
+    def _failed_event(self, error: str = "") -> Any:
+        return SimpleNamespace(
+            metadata={
+                "lastActionSuccess": False,
+                "errorMessage": error,
+                "objects": [],
+            },
+            frame=None,
+        )
 
     def _build_visual_observation(
         self,
@@ -436,13 +478,20 @@ class AI2THOREnv:
         controller = self._proc_env.controller
         nav_map = self._proc_env.nav_map
         prev_pos = controller.last_event.metadata["agent"]["position"]
-        event = controller.step(
-            "TeleportFull",
-            position={"x": nav_x, "y": prev_pos["y"], "z": nav_z},
-            rotation={"x": 0.0, "y": yaw, "z": 0.0},
-            horizon=horizon,
-            standing=True,
-        )
+        try:
+            event = controller.step(
+                "TeleportFull",
+                position={"x": nav_x, "y": prev_pos["y"], "z": nav_z},
+                rotation={"x": 0.0, "y": yaw, "z": 0.0},
+                horizon=horizon,
+                standing=True,
+            )
+        except Exception as exc:
+            logger.warning(
+                "_teleport_full: TeleportFull failed at (%.2f, %.2f), yaw=%.1f, horizon=%.1f: %s",
+                nav_x, nav_z, yaw, horizon, exc,
+            )
+            return self._failed_event(str(exc))
         if event.metadata.get("lastActionSuccess", False):
             dx = nav_x - prev_pos["x"]
             dz = nav_z - prev_pos["z"]
@@ -538,15 +587,13 @@ class AI2THOREnv:
                 (x_off, z_off),
             ])
         elif category in _LARGE_SURFACE_CATEGORIES:
-            if size_x >= size_z:
-                axis_dx = min(0.24 * size_x, 0.42)
-                axis_dz = 0.0
-            else:
-                axis_dx = 0.0
-                axis_dz = min(0.24 * size_z, 0.32)
+            axis_dx = min(0.22 * size_x, 0.38)
+            axis_dz = min(0.22 * size_z, 0.28)
             local_offsets.extend([
-                (-axis_dx, -axis_dz),
-                (axis_dx, axis_dz),
+                (-axis_dx, 0.0),
+                (axis_dx, 0.0),
+                (0.0, -axis_dz),
+                (0.0, axis_dz),
             ])
 
         targets: List[tuple[float, float]] = []
@@ -633,7 +680,23 @@ class AI2THOREnv:
             self._current_room_id = str(sg.edge_dict[robot_id].parent_id)
         else:
             self._current_room_id = None
-        return self._post_action_observation()
+        initial_obs = self._post_action_observation()
+        self._controller_step_counter = {"count": 0}
+        # Switch Detic to scene-specific vocabulary — covers only categories
+        # present in this scene, eliminating false positives from unrelated classes.
+        if self._use_detic and self._detic is not None:
+            scene_cats = list({
+                node.category
+                for node in sg.node_dict.values()
+                if getattr(node, "category", None) and not node.is_room()
+            })
+            self._detic.set_vocabulary(scene_cats)
+        _install_controller_step_budget(
+            self._proc_env.controller,
+            self.max_controller_steps,
+            self._controller_step_counter,
+        )
+        return initial_obs
 
     def get_initial_kg(self) -> KnowledgeGraph:
         """Return a partial KnowledgeGraph: rooms + receptacles only.
@@ -1262,7 +1325,58 @@ class AI2THOREnv:
             "_execute_goal_sequence: on(%d,%d) %s",
             child_id, parent_id, "achieved" if achieved else "FAILED",
         )
+        if achieved:
+            write_through = self._manipulation_write_through_locations(child_id, parent_id)
+            if write_through:
+                obs.metadata = dict(obs.metadata or {})
+                obs.metadata["write_through_locations"] = write_through
         return obs
+
+    def _manipulation_write_through_locations(
+        self,
+        child_id: int,
+        parent_id: int,
+    ) -> List[Dict[str, Any]]:
+        """Return authoritative KG write-through entries after a successful goal.
+
+        We always commit the manipulated child's final parent. If the target
+        parent is itself a movable object (for example a Plate acting as a
+        temporary support), we also commit that parent's own support location so
+        it can be reused immediately by the next task step.
+        """
+        sg = self._proc_env.state_graph
+        entries: List[Dict[str, Any]] = []
+        seen: set[tuple[str, str, str]] = set()
+
+        def _append_location(obj_id: int) -> None:
+            if obj_id not in sg.edge_dict:
+                return
+            edge = sg.edge_dict[obj_id]
+            key = (str(obj_id), str(edge.parent_id), str(edge.relation_type))
+            if key in seen:
+                return
+            seen.add(key)
+            entries.append(
+                {
+                    "src": str(obj_id),
+                    "dst": str(edge.parent_id),
+                    "relation": str(edge.relation_type),
+                    "confidence": 1.0,
+                }
+            )
+
+        _append_location(child_id)
+
+        parent_node = sg.node_dict.get(parent_id)
+        if (
+            parent_node is not None
+            and not parent_node.is_virtual()
+            and not parent_node.is_room()
+            and parent_node.category not in _RECEPTACLE_CATEGORIES
+        ):
+            _append_location(parent_id)
+
+        return entries
 
     def get_node_category(self, node_id: str) -> Optional[str]:
         """Return the EPoG category string for a node (e.g. 'Apple', 'Plate').
@@ -1322,6 +1436,10 @@ class AI2THOREnv:
     def get_total_distance(self) -> float:
         """Return cumulative metres navigated since last reset."""
         return self.total_distance_traveled
+
+    def get_controller_steps(self) -> int:
+        """Return controller.step calls used since the task run started."""
+        return self._controller_step_counter.get("count", 0)
 
     def execute_up_plan(self, plan_actions: List[str], kg: Any = None) -> "Observation":
         """Execute a list of UP action strings produced by KGAdaptDomain.

@@ -204,6 +204,31 @@ class KnowledgeGraph:
         self.add_edge(edge)
         return edge
 
+    def write_through_location(
+        self,
+        src: str,
+        dst: str,
+        relation: str,
+        confidence: float = 1.0,
+        source: Literal["observed", "inferred_llm", "inferred_kg"] = "observed",
+    ) -> KGEdge:
+        """Commit a manipulation-confirmed object location directly into memory.
+
+        This is stronger than a normal observation update: once the robot has
+        just used or placed an object successfully, its current parent should be
+        treated as authoritative task-time memory and competing locations should
+        be demoted immediately.
+        """
+        edge = self.reinforce_location(
+            src,
+            dst,
+            relation,
+            confidence=confidence,
+            source=source,
+        )
+        self._demote_competing_locations(src, dst, relation)
+        return edge
+
     def penalize_location(
         self,
         src: str,
@@ -263,6 +288,21 @@ class KnowledgeGraph:
                     w = detection_scores.get(src, 1.0)
                     self.reinforce_location(src, dst, predicate, confidence=w, source="observed")
                     self._demote_competing_locations(src, dst, predicate)
+
+        for item in _meta.get("write_through_locations", []):
+            src = str(item.get("src", ""))
+            dst = str(item.get("dst", ""))
+            relation = str(item.get("relation", ""))
+            confidence = float(item.get("confidence", 1.0))
+            if not src or not dst or not relation:
+                continue
+            self.write_through_location(
+                src,
+                dst,
+                relation,
+                confidence=confidence,
+                source="observed",
+            )
 
         # Soft-downweight inferred edges not in this observation
         for key, edge in list(self._edges.items()):

@@ -1,10 +1,20 @@
-"""Long-horizon task comparison: KG-ADAPT vs baselines on real EPoG scenes.
+"""Long-horizon task comparison: KG-ADAPT ablation study on real EPoG scenes.
 
-Four methods on the same scene(s), same task, same metrics:
-  1. Oracle        — full KG (all object locations known); upper bound
-  2. KG-ADAPT      — partial KG + adaptive D/U + LLM-ranked room search (ours)
-  3. No-LLM        — partial KG + adaptive D/U + random room order (ablation)
-  4. Partial-PDDL  — partial KG + all steps forced D; degrades to search on failure
+Five methods on the same scene(s), same task, same metrics:
+  1. KG-ADAPT   — persistent KG + LLM prior + adaptive D/U + POMDP search (ours)
+  2. No-LLM     — persistent KG + random prior + adaptive D/U + POMDP search
+                  [ablates LLM semantic prior]
+  3. Heuristic  — persistent KG + LLM prior + adaptive D/U + heuristic greedy search
+                  [ablates POMDP necessity]
+  4. No-D       — persistent KG + LLM prior + all U-steps + POMDP search
+                  [ablates D/U routing distinction]
+
+  Legacy / upper-bound methods (still runnable via --methods):
+  5. Oracle     — full KG (all object locations known); upper bound
+  6. EPoG-LLM / EPoG-Expert — external EPoG baselines
+
+  KG persistence ablation (New-KG: fresh KG each task) is tested in
+  multi_task_scene.py, where the cross-task benefit of persistence is visible.
 
 Metrics per run:
   completed, outer_steps, rooms_visited, n_d_steps, n_u_steps, elapsed_s
@@ -14,7 +24,7 @@ Usage:
         experiments/long_horizon_comparison.py \\
         [--task prepare_breakfast] [--scenes 4,69,134] [--data-dir data/task]
 
-    # With real DeepSeek/OpenAI LLM:
+    # With real LLM:
     DEEPSEEK_API_KEY=sk-... DISPLAY=:0 PYTHONPATH=src:epog-main .venv/bin/python \\
         experiments/long_horizon_comparison.py --real-llm
 """
@@ -66,21 +76,24 @@ def _make_semantic_mock_llm() -> Any:
     mock = MagicMock()
 
     def _create(**kwargs):
-        content = kwargs["messages"][0]["content"] if kwargs.get("messages") else ""
-        # Room-ranking call
-        if "Rank these rooms" in content or "rank" in content.lower():
+        messages = kwargs.get("messages", [])
+        system_content = messages[0]["content"] if messages else ""
+        # User message carries the object category and available rooms/anchors
+        user_content = messages[1]["content"] if len(messages) > 1 else ""
+
+        # Room-ranking call: detected by "Available rooms:" in user message
+        if "Available rooms:" in user_content:
             obj_cat = "unknown"
-            for line in content.split("\n"):
-                if "'" in line and ("find" in line.lower() or "robot" in line.lower()):
+            for line in user_content.split("\n"):
+                if "'" in line and ("find" in line.lower() or "object" in line.lower()):
                     parts = line.split("'")
                     if len(parts) >= 2:
                         obj_cat = parts[1]
                         break
             ranked = SEMANTIC_ORDER.get(obj_cat, [])
-            # Extract available rooms from prompt and filter
             available: List[str] = []
             try:
-                after = content.split("Available rooms:")[1].split("\n")[0].strip()
+                after = user_content.split("Available rooms:")[1].split("\n")[0].strip()
                 available = json.loads(after)
             except Exception:
                 pass
@@ -94,11 +107,12 @@ def _make_semantic_mock_llm() -> Any:
         # Annotation call: mock LLM does NOT annotate certainty — only real LLM
         # should override the KG-edge heuristic labels. Return empty list so
         # LLMAnnotator skips all predicates (no fallback override).
-        if "Predicates to annotate" in content:
+        if "Predicates to annotate" in user_content or "Predicates to annotate" in system_content:
             resp = MagicMock()
             resp.choices[0].message.content = "[]"
             return resp
-        # Fallback
+        # Fallback (anchor ranking, etc.) — return empty list so agent uses
+        # original KG order rather than a fabricated ranking.
         resp = MagicMock()
         resp.choices[0].message.content = "[]"
         return resp
@@ -187,6 +201,7 @@ class RunResult:
     n_u_steps: int
     n_goals: int
     elapsed_s: float
+    controller_steps: int = 0
     llm_calls: int = 0
     plan_time_s: float = 0.0
     failed_steps: List[str] = field(default_factory=list)
@@ -196,34 +211,78 @@ class RunResult:
 def run_method(task_dir: str, scene_id: int, method: str,
                llm_client: Optional[Any] = None,
                llm_model: str = "gpt-5",
-               partial_kg: bool = False) -> RunResult:
+               partial_kg: bool = False,
+               use_detic: bool = False,
+               detic_score_thresh: float = 0.15,
+               max_controller_steps: Optional[int] = None,
+               max_action_budget: Optional[int] = 4) -> RunResult:
     """Run one method on one scene and return metrics.
 
-    Methods
-    -------
-    "Oracle"       : full KG (all object locations known)
-    "KG-ADAPT"     : partial KG + adaptive D/U + LLM room ranking
-    "No-LLM"       : partial KG + adaptive D/U + random room order
-    "Partial-PDDL" : partial KG + all steps forced D, no D→U fallback
-    "D-only"       : full KG + all steps forced D, no D→U fallback
-    "U-only"       : partial KG + all steps forced U (pure POMDP), no LLM
+    All non-Oracle methods start from the same KG (rooms + receptacles, no object
+    locations pre-known), controlled by ``partial_kg`` for partial-KG experiments.
+    The only differences are routing policy, LLM use, and search algorithm.
+
+    Primary ablation methods
+    ------------------------
+    "KG-ADAPT"   : persistent KG + adaptive D/U + LLM prior + POMDP search  (ours)
+    "No-LLM"     : persistent KG + adaptive D/U + random prior + POMDP search
+                   [ablates LLM semantic prior]
+    "Heuristic"  : persistent KG + adaptive D/U + LLM prior + heuristic greedy search
+                   [ablates POMDP necessity; visits anchors in LLM-ranked order]
+    "No-D"       : persistent KG + all U-steps + LLM prior + POMDP search
+                   [ablates D/U routing distinction; everything goes through POMDP]
+
+    Legacy / upper-bound methods
+    ----------------------------
+    "Oracle"       : full KG (all locations known) — upper bound
+    "Partial-PDDL" : all steps forced D, no D→U fallback
+    "D-only"       : all steps forced D with heuristic search (legacy)
+    "U-only"       : all steps forced U, no LLM (legacy)
+    "Search-only"  : all steps forced U, heuristic, no LLM (legacy)
+    "POMDP-only"   : all steps forced U, POMDP + LLM (legacy alias for No-D)
+    "EPoG-LLM"     : EPoG external baseline with LLM
+    "EPoG-Expert"  : EPoG external baseline with rule-based planning
+
+    KG persistence ablation (New-KG) is evaluated in multi_task_scene.py.
     """
+    if method in ("EPoG-LLM", "EPoG-Expert"):
+        return run_epog_baseline(
+            task_dir=task_dir,
+            scene_id=scene_id,
+            method=method,
+            llm_client=llm_client,
+            llm_model=llm_model,
+            use_detic=use_detic,
+            detic_score_thresh=detic_score_thresh,
+            max_controller_steps=max_controller_steps,
+            max_action_budget=max_action_budget,
+        )
+
     from kg_adapt.env.ai2thor_env import AI2THOREnv
     from kg_adapt.agent import KGAdaptAgent
 
     task = os.path.basename(task_dir)
-    env = AI2THOREnv(file_dir=task_dir, scene_id=scene_id)
+    env = AI2THOREnv(
+        file_dir=task_dir,
+        scene_id=scene_id,
+        use_detic=use_detic,
+        detic_score_thresh=detic_score_thresh,
+        max_controller_steps=max_controller_steps,
+    )
     try:
         env.reset()
 
-        # Choose KG richness
-        if method in ("Oracle", "D-only"):
+        # Choose KG richness — fair: Oracle gets full KG (upper bound);
+        # ALL other methods share the same richness controlled by --partial-kg.
+        # This removes Oracle-level information from D-only and ensures every
+        # non-Oracle method starts from identical prior knowledge.
+        if method == "Oracle":
             kg = env.get_full_kg()
-        elif partial_kg and method in ("KG-ADAPT", "No-LLM", "Tagger-ADAPT"):
-            # Partial KG: 50% of task objects have known locations → produces mixed D/U routing
+        elif partial_kg:
+            # 50% of task objects have known locations → mixed D/U routing
             kg = env.get_partial_kg(known_fraction=0.5)
         else:
-            # Empty KG: rooms + receptacles only, no task object locations known
+            # Rooms + receptacles only; no task object locations pre-known
             kg = env.get_initial_kg()
 
         # Extract goal relations
@@ -235,31 +294,45 @@ def run_method(task_dir: str, scene_id: int, method: str,
                              error="no goal relations")
 
         # Build task graph with appropriate labeling strategy
-        if method in ("Oracle", "KG-ADAPT", "No-LLM"):
+        if method in ("Oracle", "KG-ADAPT", "No-LLM", "Heuristic"):
+            # Adaptive D/U routing: D if child location known in KG, else U
             task_graph = _build_task_graph(relations, kg, force_label=None)
+        elif method == "No-D":
+            # All steps forced to U (POMDP search); ablates D/U routing distinction
+            task_graph = _build_task_graph(relations, kg, force_label="U")
         elif method == "Tagger-ADAPT":
-            # Full 3-layer tagger ablation: start all U (certainty=0),
-            # let annotate_task() use LLM to upgrade high-certainty steps to D.
-            # This isolates the tagger's contribution vs child_known heuristic.
+            # Full 3-layer tagger ablation: start all U, let LLM upgrade high-certainty steps
             task_graph = _build_task_graph(relations, kg, force_label=None)
             for step in task_graph.steps:
                 step.tag.certainty = 0.0
-        elif method in ("Partial-PDDL", "D-only"):
+        elif method == "Partial-PDDL":
             task_graph = _build_task_graph(relations, kg, force_label="D")
-        elif method == "U-only":
+        elif method in ("D-only", "U-only", "Search-only", "POMDP-only"):
             task_graph = _build_task_graph(relations, kg, force_label="U")
         else:
             raise ValueError(f"Unknown method: {method}")
 
         # Choose LLM client per method
-        # Oracle has full KG → all D-steps → no room search needed → no LLM
-        if method in ("KG-ADAPT", "Tagger-ADAPT"):
+        # No-LLM: random room/anchor ranking → ablates LLM prior contribution
+        # Oracle: full KG → all D-steps → no room search needed
+        # Heuristic / No-D: LLM prior + heuristic or POMDP search
+        if method in ("KG-ADAPT", "Heuristic", "No-D", "Tagger-ADAPT", "D-only", "POMDP-only"):
             agent_llm = llm_client
         else:
             agent_llm = None
 
-        # D→U fallback: disabled for pure-D and pure-U baselines
-        allow_downgrade = method not in ("Partial-PDDL", "D-only", "U-only")
+        # D→U fallback: disabled for No-D and all pure-mode baselines
+        allow_downgrade = method not in (
+            "No-D", "Partial-PDDL", "D-only", "U-only", "Search-only", "POMDP-only"
+        )
+
+        # local_search_mode controls the anchor-level search algorithm:
+        #   "heuristic" — Heuristic: greedy visit anchors in LLM-ranked order, no belief update
+        #   "dynamic"   — KG-ADAPT / No-LLM / No-D: compile anchor-level MOMDP online + POMCP
+        if method in ("Heuristic", "Search-only", "D-only"):
+            local_search_mode = "heuristic"
+        else:
+            local_search_mode = "dynamic"
 
         agent = KGAdaptAgent(
             schema=_build_schema(),
@@ -269,6 +342,7 @@ def run_method(task_dir: str, scene_id: int, method: str,
             max_outer_steps=60,
             max_inner_steps=20,
             allow_d_to_u_downgrade=allow_downgrade,
+            local_search_mode=local_search_mode,
         )
 
         # Wire 3-layer tagger BEFORE counting D/U steps so reported counts
@@ -295,9 +369,11 @@ def run_method(task_dir: str, scene_id: int, method: str,
             n_u_steps=n_u,
             n_goals=len(relations),
             elapsed_s=elapsed,
+            controller_steps=env.get_controller_steps() if hasattr(env, "get_controller_steps") else 0,
             llm_calls=result.get("llm_calls", 0),
             plan_time_s=result.get("plan_time_s", 0.0),
             failed_steps=result.get("failed_steps", []),
+            error=result.get("error", ""),
         )
 
     except Exception as exc:
@@ -317,21 +393,27 @@ def run_method(task_dir: str, scene_id: int, method: str,
 # Reporting
 # ---------------------------------------------------------------------------
 
-METHODS = ["Oracle", "KG-ADAPT", "No-LLM", "U-only"]
-ABLATION_METHODS = ["KG-ADAPT", "No-LLM", "Tagger-ADAPT"]
+METHODS = ["KG-ADAPT", "No-LLM", "Heuristic", "No-D"]
+ABLATION_METHODS = ["KG-ADAPT", "No-LLM", "Heuristic", "No-D"]
 
 
 # ---------------------------------------------------------------------------
 # EPoG baseline runner (monkey-patches ChatGPT to use our llm_client)
 # ---------------------------------------------------------------------------
 
-def _make_patched_chatgpt_class(llm_client: Any, llm_model: str):
+def _make_patched_chatgpt_class(
+    llm_client: Any,
+    llm_model: str,
+    counter_ref: Optional[Dict[str, int]] = None,
+):
     """Return a ChatGPT-compatible class that routes calls through llm_client."""
     class PatchedChatGPT:
         def __init__(self):
             pass
 
         def get_response_text(self, system_message, user_message, schema):
+            if counter_ref is not None:
+                counter_ref["count"] = counter_ref.get("count", 0) + 1
             kwargs = dict(
                 model=llm_model,
                 messages=[
@@ -347,8 +429,13 @@ def _make_patched_chatgpt_class(llm_client: Any, llm_model: str):
     return PatchedChatGPT
 
 
-def _patch_epog_camera_observations(env: Any) -> None:
-    """Monkey-patch ProcEnv.get_observations() to use real AI2-THOR camera visibility.
+def _patch_epog_camera_observations(
+    env: Any,
+    *,
+    use_detic: bool = True,
+    detic_score_thresh: float = 0.15,
+) -> None:
+    """Monkey-patch ProcEnv.get_observations() to use camera + optional Detic visibility.
 
     EPoG's default get_observations() is a symbolic all-knowing query: it returns
     every object in the current room that is not inside a closed container.
@@ -356,15 +443,35 @@ def _patch_epog_camera_observations(env: Any) -> None:
 
     This patch replaces the observation with camera-based visibility:
     1. Teleport to room centre (nearest reachable grid node).
-    2. Do a 360° scan (4 rotations × 3 pitches) collecting AI2-THOR visible objects.
+    2. Do a 360° scan (4 rotations × 3 pitches) collecting visible objects.
+       In Detic mode, object categories must be detected by Detic; AI2-THOR
+       metadata is used only to map detected categories back to object ids.
     3. Filter node_visible to only camera-visible EPoG nodes.
     4. Rooms/receptacles (base nodes) are always visible (structural knowledge).
 
     The Observation dataclass structure is preserved so update_belief_graph() works.
     """
+    import cv2 as _cv2
     import math as _math
     from epog.envs.proc_env import Observation as EPoGObservation
     from pog.graph.node import ContainmentState
+    from pog.planning.action import ActionType
+    from kg_adapt.env.ai2thor_env import (
+        _BASIN_SURFACE_CATEGORIES,
+        _LARGE_SURFACE_CATEGORIES,
+        _OPENABLE_CATEGORIES,
+        _SCAN_POSITION_EPS,
+        _SCAN_VIEW_PROFILES,
+        _SOFT_SURFACE_CATEGORIES,
+        _VERTICAL_SURFACE_CATEGORIES,
+    )
+
+    detic = None
+    if use_detic:
+        from kg_adapt.perception.detic_detector import DeticDetector
+
+        detic = DeticDetector(score_thresh=detic_score_thresh)
+    physically_open_containers: set[int] = set()
 
     # Build AI2-THOR objectId → EPoG node_id map once
     def _build_ai2thor_map(sg):
@@ -380,52 +487,478 @@ def _patch_epog_camera_observations(env: Any) -> None:
                 mapping[ai2thor_id] = nid
         return mapping
 
+    def _collect_visible_from_event(event, visible_ai2thor_ids, detection_scores):
+        if event is None:
+            return
+        metadata = getattr(event, "metadata", {}) or {}
+        if not metadata.get("lastActionSuccess", True):
+            return
+        if use_detic and detic is not None:
+            frame = getattr(event, "frame", None)
+            if frame is None:
+                return
+            bgr = _cv2.cvtColor(frame, _cv2.COLOR_RGB2BGR)
+            if bgr.shape[0] < 400:
+                bgr = _cv2.resize(bgr, (600, 600), interpolation=_cv2.INTER_LINEAR)
+            detected_cats = detic.detect_all(bgr)
+            h, w = bgr.shape[:2]
+            crop_y = int(h * 0.45)
+            surface_crop = bgr[crop_y:, :]
+            if surface_crop.size > 0:
+                scale = max(1.0, 600.0 / float(min(surface_crop.shape[:2])))
+                surface_up = _cv2.resize(
+                    surface_crop,
+                    (int(round(w * scale)), int(round((h - crop_y) * scale))),
+                    interpolation=_cv2.INTER_LINEAR,
+                )
+                surface_cats = detic.detect_all(surface_up)
+                for cat, score in surface_cats.items():
+                    if score > detected_cats.get(cat, 0.0):
+                        detected_cats[cat] = score
+            for obj in metadata.get("objects", []):
+                cat = obj.get("objectType", "")
+                if cat in detected_cats:
+                    aid = obj["objectId"]
+                    visible_ai2thor_ids.add(aid)
+                    score = float(detected_cats[cat])
+                    if aid not in detection_scores or score > detection_scores[aid]:
+                        detection_scores[aid] = score
+        else:
+            visible_ai2thor_ids.update(
+                obj["objectId"]
+                for obj in metadata.get("objects", [])
+                if obj.get("visible")
+            )
+
+    def _anchor_scan_profile(category: str, *, opened_container: bool = False):
+        if opened_container and category in {"Refrigerator", "Fridge"}:
+            return dict(_SCAN_VIEW_PROFILES["container_large_open"])
+        if opened_container or category in _OPENABLE_CATEGORIES:
+            return dict(_SCAN_VIEW_PROFILES["container_open"])
+        if category in _LARGE_SURFACE_CATEGORIES:
+            return dict(_SCAN_VIEW_PROFILES["surface_large"])
+        if category in _SOFT_SURFACE_CATEGORIES:
+            return dict(_SCAN_VIEW_PROFILES["surface_soft"])
+        if category in _VERTICAL_SURFACE_CATEGORIES:
+            return dict(_SCAN_VIEW_PROFILES["surface_vertical"])
+        if category in _BASIN_SURFACE_CATEGORIES:
+            return dict(_SCAN_VIEW_PROFILES["surface_basin"])
+        return dict(_SCAN_VIEW_PROFILES["surface_small"])
+
+    def _target_xz(sg, node_id: int):
+        node = sg.node_dict.get(node_id)
+        if node is None:
+            return None
+        si = node.semantic_info or {}
+        pos = si.get("position", {}) if isinstance(si, dict) else {}
+        if not pos:
+            return None
+        return float(pos.get("x", 0.0)), float(pos.get("z", 0.0))
+
+    def _node_yaw_degrees(sg, node_id: int) -> float:
+        node = sg.node_dict.get(node_id)
+        if node is None:
+            return 0.0
+        rotation = (node.semantic_info or {}).get("rotation", {})
+        if isinstance(rotation, dict):
+            return float(rotation.get("y", 0.0))
+        return 0.0
+
+    def _rotate_local_offset(dx: float, dz: float, yaw_deg: float):
+        theta = _math.radians(yaw_deg)
+        world_dx = dx * _math.cos(theta) + dz * _math.sin(theta)
+        world_dz = -dx * _math.sin(theta) + dz * _math.cos(theta)
+        return world_dx, world_dz
+
+    def _anchor_scan_targets(sg, *, node_id: int, category: str, opened_container: bool = False):
+        target_xz = _target_xz(sg, node_id)
+        if target_xz is None:
+            return []
+        center_x, center_z = target_xz
+        node = sg.node_dict.get(node_id)
+        shape = getattr(node, "shape", None)
+        size = getattr(shape, "size", None)
+        if size is None or len(size) < 3:
+            return [(center_x, center_z)]
+
+        size_x = float(size[0])
+        size_z = float(size[2])
+        yaw_deg = _node_yaw_degrees(sg, node_id)
+
+        local_offsets = [(0.0, 0.0)]
+        if opened_container and category in {"Refrigerator", "Fridge"}:
+            x_off = min(0.24 * size_x, 0.26)
+            z_off = min(0.16 * size_z, 0.16)
+            local_offsets.extend([(-x_off, z_off), (x_off, z_off)])
+        elif category in _LARGE_SURFACE_CATEGORIES:
+            axis_dx = min(0.22 * size_x, 0.38)
+            axis_dz = min(0.22 * size_z, 0.28)
+            local_offsets.extend([
+                (-axis_dx, 0.0),
+                (axis_dx, 0.0),
+                (0.0, -axis_dz),
+                (0.0, axis_dz),
+            ])
+
+        targets = []
+        for local_dx, local_dz in local_offsets:
+            world_dx, world_dz = _rotate_local_offset(local_dx, local_dz, yaw_deg)
+            point = (center_x + world_dx, center_z + world_dz)
+            if all(_math.dist(point, prev) > _SCAN_POSITION_EPS for prev in targets):
+                targets.append(point)
+        return targets
+
+    def _reachable_points_near_target(nav_map, *, target_x: float, target_z: float, radius_max: float):
+        candidates = []
+        max_r2 = radius_max * radius_max
+        for x, z in zip(nav_map.reachable_xs, nav_map.reachable_zs):
+            dx = x - target_x
+            dz = z - target_z
+            if dx * dx + dz * dz <= max_r2:
+                candidates.append((float(x), float(z)))
+        return candidates
+
+    def _select_anchor_viewpoints(nav_map, *, target_x: float, target_z: float, profile):
+        candidates = _reachable_points_near_target(
+            nav_map,
+            target_x=target_x,
+            target_z=target_z,
+            radius_max=float(profile["radius_max"]),
+        )
+        if not candidates:
+            nearest = nav_map.find_nearest_node(target_x, target_z)
+            return [(float(nearest[0]), float(nearest[1]))]
+
+        desired_radius = float(profile["radius"])
+        selected = []
+        for angle_deg in profile["view_angles"]:
+            theta = _math.radians(float(angle_deg))
+            desired = (
+                target_x + desired_radius * _math.sin(theta),
+                target_z + desired_radius * _math.cos(theta),
+            )
+            ranked = sorted(
+                candidates,
+                key=lambda p: (
+                    (p[0] - desired[0]) ** 2 + (p[1] - desired[1]) ** 2,
+                    (p[0] - target_x) ** 2 + (p[1] - target_z) ** 2,
+                ),
+            )
+            for cand in ranked:
+                if all(_math.dist(cand, prev) > _SCAN_POSITION_EPS for prev in selected):
+                    selected.append(cand)
+                    break
+
+        if not selected:
+            nearest = nav_map.find_nearest_node(target_x, target_z)
+            return [(float(nearest[0]), float(nearest[1]))]
+        return selected
+
+    def _yaw_towards(*, source_x: float, source_z: float, target_x: float, target_z: float) -> float:
+        return _math.degrees(_math.atan2(target_x - source_x, target_z - source_z)) % 360
+
+    def _teleport_full(controller, *, nav_x: float, nav_z: float, yaw: float, horizon: float):
+        prev_pos = controller.last_event.metadata["agent"]["position"]
+        return controller.step(
+            "TeleportFull",
+            position={"x": nav_x, "y": prev_pos["y"], "z": nav_z},
+            rotation={"x": 0.0, "y": yaw, "z": 0.0},
+            horizon=horizon,
+            standing=True,
+        )
+
+    def _collect_local_anchor_scan(
+        controller,
+        nav_map,
+        *,
+        target_x: float,
+        target_z: float,
+        profile,
+        visible_ai2thor_ids,
+        detection_scores,
+    ):
+        viewpoints = _select_anchor_viewpoints(
+            nav_map,
+            target_x=target_x,
+            target_z=target_z,
+            profile=profile,
+        )
+        for nav_x, nav_z in viewpoints:
+            base_yaw = _yaw_towards(
+                source_x=nav_x,
+                source_z=nav_z,
+                target_x=target_x,
+                target_z=target_z,
+            )
+            for yaw_offset in profile["yaw_offsets"]:
+                yaw = (base_yaw + float(yaw_offset)) % 360
+                for horizon in profile["horizons"]:
+                    event = _teleport_full(
+                        controller,
+                        nav_x=nav_x,
+                        nav_z=nav_z,
+                        yaw=yaw,
+                        horizon=float(horizon),
+                    )
+                    if event.metadata.get("lastActionSuccess", False):
+                        _collect_visible_from_event(
+                            event, visible_ai2thor_ids, detection_scores
+                        )
+
+    def _sample_scan_positions(sg, nav_map, room_x: float, room_z: float, room_id: int | None = None):
+        candidates = None
+        if room_id is not None:
+            xs, zs = [room_x], [room_z]
+            for child_id, edge in sg.edge_dict.items():
+                if edge.parent_id != room_id:
+                    continue
+                node = sg.node_dict.get(child_id)
+                if node is None or node.is_virtual():
+                    continue
+                si = node.semantic_info or {}
+                pos = si.get("position", {}) if isinstance(si, dict) else {}
+                if pos:
+                    xs.append(float(pos.get("x", room_x)))
+                    zs.append(float(pos.get("z", room_z)))
+            if len(xs) > 1:
+                margin = 1.0
+                x_min, x_max = min(xs) - margin, max(xs) + margin
+                z_min, z_max = min(zs) - margin, max(zs) + margin
+                candidates = [
+                    (x, z)
+                    for x, z in zip(nav_map.reachable_xs, nav_map.reachable_zs)
+                    if x_min <= x <= x_max and z_min <= z <= z_max
+                ]
+
+        if not candidates:
+            scan_radius = 4.0
+            candidates = [
+                (x, z)
+                for x, z in zip(nav_map.reachable_xs, nav_map.reachable_zs)
+                if (x - room_x) ** 2 + (z - room_z) ** 2 <= scan_radius ** 2
+            ]
+
+        if not candidates:
+            return [nav_map.find_nearest_node(room_x, room_z)]
+
+        seed = nav_map.find_nearest_node(room_x, room_z)
+        selected = [seed]
+        remaining = [p for p in candidates if p != seed]
+        n_scan_positions = 16
+        while len(selected) < n_scan_positions and remaining:
+            best = max(
+                remaining,
+                key=lambda p: min(
+                    (p[0] - s[0]) ** 2 + (p[1] - s[1]) ** 2
+                    for s in selected
+                ),
+            )
+            selected.append(best)
+            remaining.remove(best)
+        return selected
+
+    def _sync_physical_container_state(sg, controller, nav_map, node_id: int, opened: bool) -> bool:
+        node = sg.node_dict.get(node_id)
+        if node is None or node.is_virtual() or node.category not in _OPENABLE_CATEGORIES:
+            return False
+        ai2thor_id = _build_ai2thor_map(sg).get(node_id)
+        if ai2thor_id is None:
+            return False
+        action_name = "OpenObject" if opened else "CloseObject"
+        target_xz = _target_xz(sg, node_id)
+        profile = _anchor_scan_profile(node.category, opened_container=opened)
+
+        if target_xz is None:
+            event = controller.step(action_name, objectId=ai2thor_id, forceAction=True)
+            success = bool(event.metadata.get("lastActionSuccess", False))
+        else:
+            target_x, target_z = target_xz
+            success = False
+            for nav_x, nav_z in _select_anchor_viewpoints(
+                nav_map,
+                target_x=target_x,
+                target_z=target_z,
+                profile=profile,
+            ):
+                base_yaw = _yaw_towards(
+                    source_x=nav_x,
+                    source_z=nav_z,
+                    target_x=target_x,
+                    target_z=target_z,
+                )
+                for yaw_offset in profile["yaw_offsets"]:
+                    tp_event = _teleport_full(
+                        controller,
+                        nav_x=nav_x,
+                        nav_z=nav_z,
+                        yaw=(base_yaw + float(yaw_offset)) % 360,
+                        horizon=0.0,
+                    )
+                    if not tp_event.metadata.get("lastActionSuccess", False):
+                        continue
+                    event = controller.step(action_name, objectId=ai2thor_id, forceAction=True)
+                    success = bool(event.metadata.get("lastActionSuccess", False))
+                    if success:
+                        break
+                if success:
+                    break
+
+        if success:
+            if opened:
+                physically_open_containers.add(node_id)
+            else:
+                physically_open_containers.discard(node_id)
+        return success
+
+    def _scan_room(sg, controller, nav_map, room_id: int):
+        room_node = sg.node_dict[room_id]
+        room_si = room_node.semantic_info or {}
+        room_pos = room_si.get("position", {}) if isinstance(room_si, dict) else {}
+        room_x = float(room_pos.get("x", 0.0))
+        room_z = float(room_pos.get("z", 0.0))
+
+        visible_ai2thor_ids = set()
+        detection_scores = {}
+        for nav_x, nav_z in _sample_scan_positions(sg, nav_map, room_x, room_z, room_id=room_id):
+            tp_event = _teleport_full(
+                controller,
+                nav_x=float(nav_x),
+                nav_z=float(nav_z),
+                yaw=0.0,
+                horizon=0.0,
+            )
+            if not tp_event.metadata.get("lastActionSuccess", False):
+                continue
+            for _ in range(4):
+                _collect_visible_from_event(controller.step("Pass"), visible_ai2thor_ids, detection_scores)
+                _collect_visible_from_event(controller.step("LookUp", degrees=30), visible_ai2thor_ids, detection_scores)
+                _collect_visible_from_event(controller.step("LookDown", degrees=60), visible_ai2thor_ids, detection_scores)
+                controller.step("LookUp", degrees=30)
+                controller.step("RotateRight", degrees=90)
+
+        for child_id, edge in list(sg.edge_dict.items()):
+            if edge.parent_id != room_id:
+                continue
+            container_node = sg.node_dict.get(child_id)
+            if (
+                container_node is None
+                or container_node.is_virtual()
+                or container_node.category not in _OPENABLE_CATEGORIES
+            ):
+                continue
+            if not _sync_physical_container_state(sg, controller, nav_map, child_id, True):
+                continue
+            profile = _anchor_scan_profile(container_node.category, opened_container=True)
+            for target_x, target_z in _anchor_scan_targets(
+                sg,
+                node_id=child_id,
+                category=container_node.category,
+                opened_container=True,
+            ):
+                _collect_local_anchor_scan(
+                    controller,
+                    nav_map,
+                    target_x=target_x,
+                    target_z=target_z,
+                    profile=profile,
+                    visible_ai2thor_ids=visible_ai2thor_ids,
+                    detection_scores=detection_scores,
+                )
+            _sync_physical_container_state(sg, controller, nav_map, child_id, False)
+
+        return visible_ai2thor_ids, detection_scores
+
+    def _scan_anchor(sg, controller, nav_map, anchor_id: int):
+        anchor_node = sg.node_dict.get(anchor_id)
+        if anchor_node is None:
+            return set(), {}
+        opened_container = (
+            anchor_node.category in _OPENABLE_CATEGORIES
+            and anchor_node.state == ContainmentState.Opened
+        )
+        visible_ai2thor_ids = set()
+        detection_scores = {}
+        profile = _anchor_scan_profile(anchor_node.category, opened_container=opened_container)
+        target_xz = _target_xz(sg, anchor_id)
+        if target_xz is None:
+            _collect_visible_from_event(controller.step("Pass"), visible_ai2thor_ids, detection_scores)
+            return visible_ai2thor_ids, detection_scores
+
+        for target_x, target_z in _anchor_scan_targets(
+            sg,
+            node_id=anchor_id,
+            category=anchor_node.category,
+            opened_container=opened_container,
+        ):
+            _collect_local_anchor_scan(
+                controller,
+                nav_map,
+                target_x=target_x,
+                target_z=target_z,
+                profile=profile,
+                visible_ai2thor_ids=visible_ai2thor_ids,
+                detection_scores=detection_scores,
+            )
+        return visible_ai2thor_ids, detection_scores
+
+    def _observe_current_pose(controller):
+        visible_ai2thor_ids = set()
+        detection_scores = {}
+        _collect_visible_from_event(controller.step("Pass"), visible_ai2thor_ids, detection_scores)
+        _collect_visible_from_event(controller.step("LookUp", degrees=20), visible_ai2thor_ids, detection_scores)
+        _collect_visible_from_event(controller.step("LookDown", degrees=40), visible_ai2thor_ids, detection_scores)
+        controller.step("LookUp", degrees=20)
+        for _ in range(3):
+            controller.step("RotateRight", degrees=90)
+            _collect_visible_from_event(controller.step("Pass"), visible_ai2thor_ids, detection_scores)
+        return visible_ai2thor_ids, detection_scores
+
     # Base node ids (rooms + receptacles) — always structurally visible
     base_ids = set(env.state_graph.get_base_nodes_id())
-
-    orig_get_observations = env.get_observations
+    orig_step = env.step
 
     def _camera_get_observations():
         sg = env.state_graph
         controller = env.controller
         nav_map = env.nav_map
+        current_anchor_id = sg.robot_node_id
 
         # --- Symbolic part: get room + all candidate nodes ---
         character_id = sg.robot_node_id
         cur_room_id = sg.get_parent_room_id(character_id)
         cur_room = sg.node_dict[cur_room_id]
         nodes_id = sg.get_subgraph(cur_room_id)
-
-        # --- Physical scan: collect AI2-THOR visible objectIds ---
-        room_node = sg.node_dict[cur_room_id]
-        room_si = room_node.semantic_info or {}
-        room_pos = room_si.get("position", {}) if isinstance(room_si, dict) else {}
-        room_x = float(room_pos.get("x", 0.0))
-        room_z = float(room_pos.get("z", 0.0))
-        scan_pos = nav_map.find_nearest_node(room_x, room_z)
-        agent_y = controller.last_event.metadata["agent"]["position"]["y"]
-
-        visible_ai2thor_ids = set()
-
-        def _collect(event):
-            visible_ai2thor_ids.update(
-                obj["objectId"] for obj in event.metadata["objects"]
-                if obj.get("visible")
+        current_anchor = sg.node_dict.get(current_anchor_id, cur_room)
+        last_action = getattr(env, "_epog_last_action", None)
+        if last_action is not None and last_action.action_type in {ActionType.Open, ActionType.Close}:
+            target_id = last_action.del_edge[1]
+            _sync_physical_container_state(
+                sg,
+                controller,
+                nav_map,
+                target_id,
+                last_action.action_type == ActionType.Open,
             )
+        elif (
+            current_anchor is not None
+            and current_anchor.category in _OPENABLE_CATEGORIES
+            and current_anchor.state == ContainmentState.Opened
+            and current_anchor_id not in physically_open_containers
+        ):
+            _sync_physical_container_state(sg, controller, nav_map, current_anchor_id, True)
 
-        tp = controller.step(
-            "TeleportFull",
-            position={"x": scan_pos[0], "y": agent_y, "z": scan_pos[1]},
-            rotation={"x": 0.0, "y": 0.0, "z": 0.0},
-            horizon=0.0, standing=True,
-        )
-        if tp.metadata.get("lastActionSuccess", False):
-            for _ in range(4):
-                _collect(controller.step("Pass"))
-                _collect(controller.step("LookUp", degrees=30))
-                _collect(controller.step("LookDown", degrees=60))
-                controller.step("LookUp", degrees=30)
-                controller.step("RotateRight", degrees=90)
+        scan_mode = "current_pose"
+        if current_anchor is None or current_anchor.is_room():
+            visible_ai2thor_ids, detection_scores = _scan_room(sg, controller, nav_map, cur_room_id)
+            scan_mode = "room"
+        elif last_action is not None and last_action.action_type == ActionType.Walk:
+            visible_ai2thor_ids, detection_scores = _scan_anchor(sg, controller, nav_map, current_anchor_id)
+            scan_mode = "anchor"
+        elif last_action is not None and last_action.action_type == ActionType.Open:
+            visible_ai2thor_ids, detection_scores = _scan_anchor(sg, controller, nav_map, current_anchor_id)
+            scan_mode = "anchor"
+        else:
+            visible_ai2thor_ids, detection_scores = _observe_current_pose(controller)
 
         ai2thor_map = _build_ai2thor_map(sg)
         visible_epog_ids = {ai2thor_map[aid] for aid in visible_ai2thor_ids if aid in ai2thor_map}
@@ -454,15 +987,40 @@ def _patch_epog_camera_observations(env: Any) -> None:
             if edge.child_id in node_visible and edge.parent_id in node_visible:
                 edge_visible[edge.child_id] = edge
 
-        return EPoGObservation(cur_room, node_visible, edge_visible, list(closed_containers))
+        # Match KG-ADAPT semantics: Detic only determines visibility. If a
+        # visible object lacks an explicit parent edge in the filtered graph,
+        # keep it edge-less instead of forcing it onto the current anchor.
 
+        obs = EPoGObservation(cur_room, node_visible, edge_visible, list(closed_containers))
+        # Carry the actual scan support so EPoG can distinguish
+        # "the current anchor was searched" from "the whole room was searched".
+        if (
+            current_anchor is not None
+            and not current_anchor.is_room()
+            and current_anchor_id not in closed_containers
+            and scan_mode == "anchor"
+        ):
+            obs.observed_receptacle_ids = [current_anchor_id]
+        else:
+            obs.observed_receptacle_ids = []
+        return obs
+
+    def _patched_step(action):
+        env._epog_last_action = action
+        return orig_step(action)
+
+    env.step = _patched_step
     env.get_observations = _camera_get_observations
 
 
 def run_epog_baseline(task_dir: str, scene_id: int,
                       method: str = "EPoG-LLM",
                       llm_client: Optional[Any] = None,
-                      llm_model: str = "gpt-5") -> RunResult:
+                      llm_model: str = "gpt-5",
+                      use_detic: bool = True,
+                      detic_score_thresh: float = 0.15,
+                      max_action_budget: Optional[int] = 4,
+                      max_controller_steps: Optional[int] = None) -> RunResult:
     """Run EPoG's own main_loop() as an external baseline.
 
     method="EPoG-LLM":    global_agent='llm', monkey-patches ChatGPT.
@@ -472,10 +1030,12 @@ def run_epog_baseline(task_dir: str, scene_id: int,
     import epog.utils.gpt_helper as _gpt_mod
     from epog.algorithm.epog.EPoG import EPoG
     from epog.envs.proc_env import ProcEnv
+    from kg_adapt.env.ai2thor_env import _install_controller_step_budget
 
     task = os.path.basename(task_dir)
     orig_chatgpt = _gpt_mod.ChatGPT
     use_llm = (method == "EPoG-LLM") and (llm_client is not None)
+    llm_counter = {"count": 0}
 
     try:
         # For EPoG-Expert: patch ChatGPT.__init__ to no-op so Planner() doesn't
@@ -487,7 +1047,7 @@ def run_epog_baseline(task_dir: str, scene_id: int,
 
         # Monkey-patch ChatGPT only for EPoG-LLM
         if use_llm:
-            patched = _make_patched_chatgpt_class(llm_client, llm_model)
+            patched = _make_patched_chatgpt_class(llm_client, llm_model, llm_counter)
             _gpt_mod.ChatGPT = patched
             import epog.algorithm.llm_prompt.object_room_location as _orl
             import epog.algorithm.llm_prompt.object_receptacle_location as _orecp
@@ -498,6 +1058,7 @@ def run_epog_baseline(task_dir: str, scene_id: int,
 
             # Also patch the two high-level functions directly to avoid pydantic schema issues
             def _patched_get_most_likely_room(object_category, room_list):
+                llm_counter["count"] += 1
                 resp = llm_client.chat.completions.create(
                     model=llm_model,
                     messages=[
@@ -513,6 +1074,7 @@ def run_epog_baseline(task_dir: str, scene_id: int,
                 return room_list[0]
 
             def _patched_get_most_likely_receptacle(object_category, room, receptcle):
+                llm_counter["count"] += 1
                 resp = llm_client.chat.completions.create(
                     model=llm_model,
                     messages=[
@@ -536,11 +1098,37 @@ def run_epog_baseline(task_dir: str, scene_id: int,
 
         env = ProcEnv(task_dir, scene_id)
         try:
+            controller_counter = _install_controller_step_budget(
+                env.controller,
+                max_controller_steps,
+            )
+            _patch_epog_camera_observations(
+                env,
+                use_detic=use_detic,
+                detic_score_thresh=detic_score_thresh,
+            )
             epog = EPoG(env, global_agent="llm" if use_llm else "expert",
                         local_agent="expert", path_opt=False)
+            budget_exhausted = False
+            orig_roll_out = epog.roll_out
+            n_roll_outs = 0
+
+            def _budgeted_roll_out(action):
+                nonlocal budget_exhausted, n_roll_outs
+                if max_action_budget is not None and n_roll_outs >= max_action_budget:
+                    budget_exhausted = True
+                    raise RuntimeError("budget_exhausted")
+                n_roll_outs += 1
+                return orig_roll_out(action)
+
+            epog.roll_out = _budgeted_roll_out
 
             t0 = time.time()
-            epog.main_loop()
+            try:
+                epog.main_loop()
+            except RuntimeError as exc:
+                if str(exc) != "budget_exhausted":
+                    raise
             elapsed = round(time.time() - t0, 2)
 
             metrics = epog.eval()
@@ -552,7 +1140,7 @@ def run_epog_baseline(task_dir: str, scene_id: int,
             method=method,
             task=task,
             scene_id=scene_id,
-            completed=metrics.success,
+            completed=(metrics.success and not budget_exhausted),
             outer_steps=metrics.action_seq_len,
             rooms_visited=rooms_visited,
             distance_m=round(metrics.moving_cost, 2),
@@ -560,6 +1148,9 @@ def run_epog_baseline(task_dir: str, scene_id: int,
             n_u_steps=0,
             n_goals=0,
             elapsed_s=elapsed,
+            controller_steps=controller_counter.get("count", 0),
+            llm_calls=llm_counter.get("count", 0),
+            error="" if not budget_exhausted else "budget_exhausted",
         )
 
     except Exception as exc:
@@ -568,7 +1159,7 @@ def run_epog_baseline(task_dir: str, scene_id: int,
             method=method, task=task, scene_id=scene_id,
             completed=False, outer_steps=0, rooms_visited=0,
             distance_m=0.0, n_d_steps=0, n_u_steps=0, n_goals=0,
-            elapsed_s=0.0, error=str(exc),
+            elapsed_s=0.0, llm_calls=llm_counter.get("count", 0), error=str(exc),
         )
     finally:
         _gpt_mod.ChatGPT = orig_chatgpt
@@ -738,6 +1329,10 @@ def main() -> None:
                         help="Run ablation methods (KG-ADAPT, No-LLM) instead of main table")
     parser.add_argument("--partial-kg", action="store_true",
                         help="Use partial KG (50%% known) for KG-ADAPT/No-LLM to produce mixed D/U routing")
+    parser.add_argument("--use-detic", action="store_true",
+                        help="Use Detic visual model instead of oracle metadata visibility")
+    parser.add_argument("--detic-score-thresh", type=float, default=0.15,
+                        help="Detic detection score threshold (default: 0.15)")
     args = parser.parse_args()
 
     scene_ids = [int(s.strip()) for s in args.scenes.split(",")]
@@ -807,12 +1402,26 @@ def main() -> None:
                         pass
                 print(f"  [seed={seed}] {method:16s} scene {scene_id} ... ", end="", flush=True)
                 if method in ("EPoG-LLM", "EPoG-Expert"):
+                    # Fair budget: use MAX_CONTROLLER_STEPS (same primitive unit as KG-ADAPT).
+                    # max_action_budget is disabled (None) so EPoG is not double-constrained
+                    # by an architecture-specific high-level action count.
+                    # Set MAX_CONTROLLER_STEPS env var to KG-ADAPT's measured controller_steps
+                    # (recommend: max over all KG-ADAPT runs for the same task/scenes).
+                    _ctrl_budget = int(os.environ["MAX_CONTROLLER_STEPS"]) \
+                        if "MAX_CONTROLLER_STEPS" in os.environ else None
                     r = run_epog_baseline(task_dir, scene_id, method=method,
-                                          llm_client=llm_client, llm_model=llm_model)
+                                          llm_client=llm_client, llm_model=llm_model,
+                                          max_action_budget=None,
+                                          max_controller_steps=_ctrl_budget)
                 else:
+                    _ctrl_budget = int(os.environ["MAX_CONTROLLER_STEPS"]) \
+                        if "MAX_CONTROLLER_STEPS" in os.environ else None
                     r = run_method(task_dir, scene_id, method, llm_client=llm_client,
                                    llm_model=llm_model,
-                                   partial_kg=getattr(args, "partial_kg", False))
+                                   partial_kg=getattr(args, "partial_kg", False),
+                                   use_detic=getattr(args, "use_detic", False),
+                                   detic_score_thresh=getattr(args, "detic_score_thresh", 0.15),
+                                   max_controller_steps=_ctrl_budget)
                 r._seed = seed  # attach true seed for artifact
                 status = "✓" if r.completed else f"✗ {r.error[:40]}" if r.error else "✗"
                 print(f"{status}  rooms={r.rooms_visited}  steps={r.outer_steps}  "

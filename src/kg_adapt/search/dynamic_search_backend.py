@@ -15,13 +15,17 @@ from kg_adapt.search.search_result import SearchResult
 
 __all__ = ["DynamicSearchBackend"]
 
+_REVISITABLE_SURFACE_CATEGORIES = {"CounterTop", "DiningTable"}
+
 
 class DynamicSearchBackend:
-    """Compile, solve, execute, and recompile an anchor-level local MOMDP online.
+    """Solve one anchor-level local MOMDP per object search episode.
 
-    The planner operates exclusively over anchor-level states
-    (inspect_anchor, open_container, abort_local).  Room navigation is an
-    execution detail handled by the environment, not a POMDP decision.
+    The hidden support set is compiled once for the target object. During the
+    search episode, belief is updated online from observations while action
+    costs (navigation distance, revisit count) are refreshed before each solve.
+    Room navigation remains an execution detail handled by the environment, not
+    a POMDP action.
     """
 
     def __init__(
@@ -76,6 +80,7 @@ class DynamicSearchBackend:
             if not compiled.state_ids or not compiled.action_ids:
                 break
 
+            self._refresh_action_context(compiled=compiled, ctx=ctx, env=env)
             pomdp_env = DynamicSearchPOMDP(compiled, calibrator=self.calibrator)
             t0 = time.time()
             policy = self.planner.solve(
@@ -91,6 +96,24 @@ class DynamicSearchBackend:
 
             # abort_local: planner decided residual uncertainty is unresolvable.
             if action_type == "abort_local":
+                forced_action = self._force_non_abort_action(
+                    compiled=compiled,
+                    belief=belief,
+                    actions_taken=actions_taken,
+                )
+                if forced_action is not None:
+                    action = forced_action
+                    action_spec = compiled.metadata.get("action_map", {}).get(action, {})
+                    action_type = action_spec.get("action_type", "inspect_anchor")
+                else:
+                    trace.append({
+                        "action": action,
+                        "action_type": "abort_local",
+                        "compiled_level": "anchor",
+                    })
+                    break
+
+            if action_type == "abort_local":
                 trace.append({
                     "action": action,
                     "action_type": "abort_local",
@@ -101,7 +124,28 @@ class DynamicSearchBackend:
             env_action = self.compiler.to_env_action(compiled, action)
             target_state_id = action_spec.get("state_id", "")
 
-            obs = env.execute(env_action)
+            try:
+                obs = env.execute(env_action)
+            except Exception as exc:
+                trace.append(
+                    {
+                        "action": action,
+                        "visited_state": target_state_id,
+                        "compiled_level": "anchor",
+                        "action_type": action_type,
+                        "error": str(exc),
+                        "distance_m": round(
+                            float(env.get_total_distance()) - search_start_distance,
+                            3,
+                        ) if hasattr(env, "get_total_distance") else None,
+                    }
+                )
+                actions_taken += 1
+                if target_state_id:
+                    ctx.anchor_miss_counts[target_state_id] = (
+                        ctx.anchor_miss_counts.get(target_state_id, 0) + 1
+                    )
+                continue
             kg.update(obs)
 
             calibrated = self.calibrator.calibrate_target_scan(
@@ -173,17 +217,38 @@ class DynamicSearchBackend:
             # Write negative evidence back to KG.
             if action_type in {"inspect_anchor", "open_container"}:
                 if calibrated.found:
+                    if target_state_id:
+                        ctx.anchor_miss_counts.pop(target_state_id, None)
                     if target_state_id in ctx.failed_anchor_ids:
                         ctx.failed_anchor_ids.remove(target_state_id)
                 else:
-                    if target_state_id and target_state_id not in ctx.failed_anchor_ids:
-                        ctx.failed_anchor_ids.append(target_state_id)
                     if target_state_id:
+                        node = kg.get_node(target_state_id)
+                        category = ""
+                        if node is not None:
+                            category = str(node.attributes.get("category", ""))
+                        ctx.anchor_miss_counts[target_state_id] = (
+                            ctx.anchor_miss_counts.get(target_state_id, 0) + 1
+                        )
+                        miss_count = ctx.anchor_miss_counts[target_state_id]
+                        prune_after = (
+                            3 if category in _REVISITABLE_SURFACE_CATEGORIES else 2
+                        )
+                        if (
+                            miss_count >= prune_after
+                            and target_state_id not in ctx.failed_anchor_ids
+                        ):
+                            ctx.failed_anchor_ids.append(target_state_id)
                         relation = None
                         edges = kg.get_edges(ctx.object_id, dst=target_state_id)
                         if edges:
                             relation = edges[0].relation
-                        factor = 0.1 if action_type == "open_container" else 0.2
+                        if category in _REVISITABLE_SURFACE_CATEGORIES:
+                            factor = 0.7
+                        elif action_type == "open_container":
+                            factor = 0.4
+                        else:
+                            factor = 0.6
                         kg.penalize_location(
                             ctx.object_id,
                             target_state_id,
@@ -191,12 +256,6 @@ class DynamicSearchBackend:
                             factor=factor,
                             reason=f"{action_type}_miss",
                         )
-
-            compiled = self.compiler.compile(kg, ctx, env)
-            recompiles += 1
-            if not compiled.state_ids or not compiled.action_ids:
-                break
-            belief = self._project_belief(belief=belief, compiled=compiled)
 
         return SearchResult(
             success=False,
@@ -208,21 +267,64 @@ class DynamicSearchBackend:
             trace=trace,
         )
 
-    def _project_belief(
+    def _force_non_abort_action(
         self,
-        belief: BeliefState,
+        *,
         compiled: CompiledPOMDP,
-    ) -> BeliefState:
-        """Project a belief onto a newly recompiled state space."""
-        overlap = {
-            state_id: belief.particles[state_id]
-            for state_id in compiled.state_ids
-            if state_id in belief.particles
-        }
-        if overlap:
-            total = sum(overlap.values())
-            if total > 0.0:
-                return BeliefState(
-                    particles={sid: val / total for sid, val in overlap.items()}
-                )
-        return BeliefState(particles=dict(compiled.initial_belief))
+        belief: BeliefState,
+        actions_taken: int,
+    ) -> str | None:
+        min_actions_before_abort = 2
+        if actions_taken >= min_actions_before_abort:
+            return None
+
+        action_map = compiled.metadata.get("action_map", {})
+        non_abort_actions = [
+            action_id
+            for action_id in compiled.action_ids
+            if action_map.get(action_id, {}).get("action_type") != "abort_local"
+        ]
+        if not non_abort_actions:
+            return None
+
+        def _score(action_id: str) -> tuple[float, float, float]:
+            spec = action_map.get(action_id, {})
+            state_id = spec.get("state_id", "")
+            belief_mass = float(belief.particles.get(state_id, 0.0))
+            p_detect = float(spec.get("p_detect", 0.0))
+            nav_distance = float(spec.get("nav_distance_m", 0.0))
+            revisit = float(spec.get("revisit_count", 0.0))
+            utility = belief_mass * p_detect - 0.05 * revisit - 0.01 * nav_distance
+            return (utility, belief_mass, -nav_distance)
+
+        return max(non_abort_actions, key=_score)
+
+    def _refresh_action_context(
+        self,
+        *,
+        compiled: CompiledPOMDP,
+        ctx: SearchContext,
+        env: Any,
+    ) -> None:
+        action_map = compiled.metadata.get("action_map", {})
+        non_abort_specs = []
+        for action_id, spec in action_map.items():
+            if spec.get("action_type") == "abort_local":
+                continue
+            state_id = str(spec.get("state_id", ""))
+            spec["revisit_count"] = int(ctx.anchor_visit_counts.get(state_id, 0))
+            nav_distance_m = 0.0
+            if hasattr(env, "get_nav_distance") and state_id:
+                distance_val = env.get_nav_distance(state_id)
+                if distance_val is not None:
+                    nav_distance_m = max(0.0, float(distance_val))
+            spec["nav_distance_m"] = nav_distance_m
+            non_abort_specs.append(spec)
+
+        max_nav_distance = max(
+            (float(spec.get("nav_distance_m", 0.0)) for spec in non_abort_specs),
+            default=0.0,
+        )
+        for spec in non_abort_specs:
+            dist_m = float(spec.get("nav_distance_m", 0.0))
+            spec["nav_distance_norm"] = (dist_m / max_nav_distance) if max_nav_distance > 0.0 else 0.0

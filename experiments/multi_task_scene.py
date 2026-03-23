@@ -4,14 +4,17 @@ Demonstrates KG-ADAPT's within-scene memory: a shared KnowledgeGraph
 accumulates object-location knowledge across task runs in the same scene,
 turning expensive search steps into fast direct steps in later runs.
 
-Note: this is within-scene memory (same scene, same objects), not cross-scene
-or cross-task transfer. The partial KG used in Run 2 comes from the KG
-enriched during Run 1 (not injected from the simulator ground truth).
+Five-method ablation design (aligned with long_horizon_comparison.py):
+  KG-ADAPT  — persistent KG across tasks (ours)
+  New-KG    — fresh KG before each task [ablates KG persistence]
+  No-LLM-prior — persistent KG, no LLM room/anchor ranking [ablates LLM prior]
+  No-DU     — persistent KG, no D/U routing (all U) [ablates routing distinction]
+  No-decay  — persistent KG, no temporal staleness decay (λ=1)
 
-Two experiments
----------------
+Experiments
+-----------
 A. Same-task repeat (scene reset, KG kept):
-   Run 1: fresh partial KG → U-steps, search rooms → complete
+   Run 1: fresh KG → U-steps, search rooms → complete
    Reset scene to initial state (reload ProcEnv), keep enriched KG
    Run 2: enriched KG from Run 1 → D-steps, 0 rooms searched → faster
 
@@ -20,9 +23,9 @@ B. Cross-task in same scene (no reset between tasks):
    Task 2 (movie_and_snack_night): shared objects (Bread, Plate) already
      in KG → those steps become D-steps; only new objects need U-step
 
-C. Cross-task persistence (3-task chain, KG-ADAPT vs EPoG-LLM):
+C. Cross-task persistence (main benchmark):
    KG-ADAPT: persistent KG across tasks → rooms_visited monotonically non-increasing
-   EPoG-LLM: no persistence → same rooms_visited each task
+   New-KG:   fresh KG each task → same rooms_visited every task (no learning)
 
 Usage:
     DISPLAY=:0 PYTHONPATH=src:epog-main .venv/bin/python \\
@@ -173,7 +176,7 @@ def _run_one_task(task_dir: str, scene_id: int, kg: Any,
         kg=kg,
         llm_client=llm_client,
         llm_model=llm_model if llm_client else "none",
-        max_outer_steps=50,
+        max_outer_steps=60,
         max_inner_steps=20,
         max_search_distance_m=max_search_distance_m,
         distance_cost_scale=distance_cost_scale,
@@ -231,7 +234,7 @@ def experiment_a(task: str, scene_id: int, data_dir: str = "data/task",
     """Run same task twice under two conditions:
 
     KG-ADAPT: KG persists across runs → Run 2 should have more D-steps, fewer rooms visited.
-    No-KG:    KG reset each run      → Run 2 identical to Run 1 (no learning).
+    New-KG:   KG reset each run      → Run 2 identical to Run 1 (no learning).
     """
     task_dir = os.path.join(data_dir, task)
 
@@ -258,11 +261,11 @@ def experiment_a(task: str, scene_id: int, data_dir: str = "data/task",
                                 max_search_distance_m=max_search_distance_m)
     env.close()
 
-    # ── No-KG baseline: reset KG each run ───────────────────────────────────
-    logger.info("=== Experiment A [No-KG]: %s scene %d (×2, reset KG) ===",
+    # ── New-KG baseline: reset KG each run ──────────────────────────────────
+    logger.info("=== Experiment A [New-KG]: %s scene %d (×2, reset KG) ===",
                 task, scene_id)
     m3, env2, _ = _run_one_task(task_dir, scene_id, kg=None,
-                                label="No-KG_Run1",
+                                label="New-KG_Run1",
                                 kg_save_dir=kg_save_dir,
                                 llm_client=llm_client,
                                 llm_model=llm_model,
@@ -271,7 +274,7 @@ def experiment_a(task: str, scene_id: int, data_dir: str = "data/task",
                                 distance_cost_scale=distance_cost_scale,
                                 max_search_distance_m=max_search_distance_m)
     m4, env2, _ = _run_one_task(task_dir, scene_id, kg=None, env=env2,
-                                label="No-KG_Run2",
+                                label="New-KG_Run2",
                                 kg_save_dir=kg_save_dir,
                                 llm_client=llm_client,
                                 llm_model=llm_model,
@@ -284,8 +287,8 @@ def experiment_a(task: str, scene_id: int, data_dir: str = "data/task",
     # Restore display labels for table
     m1["label"] = "KG-ADAPT  Run 1 (fresh KG)"
     m2["label"] = "KG-ADAPT  Run 2 (enriched KG)"
-    m3["label"] = "No-KG     Run 1 (fresh KG)"
-    m4["label"] = "No-KG     Run 2 (reset KG)"
+    m3["label"] = "New-KG    Run 1 (fresh KG)"
+    m4["label"] = "New-KG    Run 2 (reset KG)"
     return [m1, m2, m3, m4]
 
 
@@ -349,7 +352,7 @@ def experiment_b(task_sequence: List[str], scene_id: int,
             kg=kg,
             llm_client=llm_client,
             llm_model=llm_model if llm_client else "none",
-            max_outer_steps=50,
+            max_outer_steps=60,
             max_inner_steps=20,
             max_search_distance_m=max_search_distance_m,
             distance_cost_scale=distance_cost_scale,
@@ -415,8 +418,8 @@ CROSS_TASK_SEQUENCE = [
     "prepare_breakfast",
     "movie_and_snack_night",
 ]
-MAIN_BENCHMARK_METHODS = ["Persistent-KG", "Reset-KG"]
-ABLATION_METHODS = ["Persistent-KG", "Reset-KG", "No-LLM-prior", "No-DU", "No-decay"]
+MAIN_BENCHMARK_METHODS = ["KG-ADAPT", "New-KG"]
+ABLATION_METHODS = ["KG-ADAPT", "New-KG", "No-LLM-prior", "No-DU", "No-decay"]
 
 
 def _method_config(
@@ -425,10 +428,12 @@ def _method_config(
     llm_model: str,
 ) -> Dict[str, Any]:
     return {
-        "reset_kg": method == "Reset-KG",
+        # New-KG: fresh KG each task (ablates persistence); KG-ADAPT: persistent KG
+        "reset_kg": method in ("Reset-KG", "New-KG"),
         "llm_client": None if method == "No-LLM-prior" else llm_client,
         "llm_model": llm_model if method != "No-LLM-prior" and llm_client is not None else "none",
-        "direct_score_threshold": 2.0 if method == "No-DU" else 0.8,
+        # No-DU / No-D: disable D-step routing (threshold=2.0 → always search)
+        "direct_score_threshold": 2.0 if method in ("No-DU", "No-D") else 0.8,
         "staleness_lambda": 1.0 if method == "No-decay" else 0.9,
     }
 
@@ -490,6 +495,14 @@ def _run_epog_llm_task(task_dir: str, scene_id: int,
 
         env = ProcEnv(task_dir, scene_id)
         try:
+            # Apply camera-based observation patch so EPoG cannot see objects
+            # it hasn't physically scanned (same realism constraint as KG-ADAPT).
+            import sys as _sys
+            _exp_dir = os.path.dirname(os.path.abspath(__file__))
+            if _exp_dir not in _sys.path:
+                _sys.path.insert(0, _exp_dir)
+            from long_horizon_comparison import _patch_epog_camera_observations
+            _patch_epog_camera_observations(env, use_detic=False)
             epog_agent = EPoG(env, global_agent="llm", local_agent="expert", path_opt=False)
             t0 = _time.time()
             epog_agent.main_loop()
@@ -541,11 +554,13 @@ def run_cross_task_persistence(
     distance_cost_scale: float = 1.0,
     max_search_distance_m: Optional[float] = None,
 ) -> Dict[str, List[Dict]]:
-    """Run a 3-task chain comparing KG-ADAPT (persistent KG) vs EPoG-LLM (no persistence).
+    """Run a task chain comparing KG-ADAPT (persistent KG) vs EPoG-LLM (no persistence).
 
     KG-ADAPT: env.reset() between tasks but KG object is kept → rooms_visited
               should decrease as KG accumulates knowledge.
     EPoG-LLM: fresh ProcEnv + EPoG each task → no memory, rooms_visited constant.
+              (Legacy comparison. Use run_main_benchmark with KG-ADAPT/New-KG for
+              the primary persistence ablation.)
 
     Returns dict with keys "KG-ADAPT" and "EPoG-LLM", each a list of per-task metrics.
     """
@@ -581,7 +596,7 @@ def run_cross_task_persistence(
         agent = KGAdaptAgent(
             schema=_build_schema(), kg=kg,
             llm_client=llm_client, llm_model=llm_model if llm_client else "none",
-            max_outer_steps=50, max_inner_steps=20,
+            max_outer_steps=60, max_inner_steps=20,
             max_search_distance_m=max_search_distance_m,
             distance_cost_scale=distance_cost_scale,
         )
@@ -666,7 +681,10 @@ def _print_cross_task_table(results: Dict[str, List[Dict]], scene_id: int) -> No
     if "KG-ADAPT" in results:
         rooms = [r.get("rooms_visited", 0) for r in results["KG-ADAPT"]]
         print(f"\n  KG-ADAPT rooms_visited trend: {' → '.join(str(r) for r in rooms)}")
-    if "EPoG-LLM" in results and results["EPoG-LLM"]:
+    if "New-KG" in results and results["New-KG"]:
+        rooms_e = [r.get("rooms_visited", 0) for r in results["New-KG"]]
+        print(f"  New-KG rooms_visited trend:   {' → '.join(str(r) for r in rooms_e)}")
+    elif "EPoG-LLM" in results and results["EPoG-LLM"]:
         rooms_e = [r.get("rooms_visited", 0) for r in results["EPoG-LLM"]]
         print(f"  EPoG-LLM rooms_visited trend: {' → '.join(str(r) for r in rooms_e)}")
 
@@ -793,7 +811,7 @@ def _run_sequence_method(
             llm_client=method_llm_client,
             llm_model=method_llm_model,
             direct_score_threshold=direct_score_threshold,
-            max_outer_steps=50,
+            max_outer_steps=60,
             max_inner_steps=20,
             max_search_distance_m=max_search_distance_m,
             distance_cost_scale=distance_cost_scale,
@@ -1074,7 +1092,7 @@ def main() -> None:
     print("#" * 72)
 
     if run_exp in ("main", "all"):
-        print("\n\n── Main Benchmark: Persistent-KG vs Reset-KG ──")
+        print("\n\n── Main Benchmark: KG-ADAPT vs New-KG (persistent vs fresh KG) ──")
         scene_ids = _resolve_main_scenes(
             task_sequence=task_sequence,
             data_dir=data_dir,
@@ -1101,7 +1119,7 @@ def main() -> None:
             _print_main_benchmark_table(artifact)
 
     if run_exp in ("ablation", "all"):
-        print("\n\n── Ablation Benchmark: Persistent-KG / Reset-KG / No-LLM-prior / No-DU / No-decay ──")
+        print("\n\n── Ablation Benchmark: KG-ADAPT / New-KG / No-LLM-prior / No-DU / No-decay ──")
         scene_ids = _resolve_main_scenes(
             task_sequence=task_sequence,
             data_dir=data_dir,
@@ -1148,7 +1166,7 @@ def main() -> None:
         print(f"\n  KG-ADAPT : rooms_visited {kg_adapt[0]['rooms_visited']} → "
               f"{kg_adapt[1]['rooms_visited']}  "
               f"| D-steps {kg_adapt[0]['n_d']} → {kg_adapt[1]['n_d']}")
-        print(f"  No-KG    : rooms_visited {no_kg[0]['rooms_visited']} → "
+        print(f"  New-KG   : rooms_visited {no_kg[0]['rooms_visited']} → "
               f"{no_kg[1]['rooms_visited']}  "
               f"| D-steps {no_kg[0]['n_d']} → {no_kg[1]['n_d']}  (no learning)")
 
@@ -1178,13 +1196,13 @@ def main() -> None:
         for r in b_kg:
             r["label"] = "KG-ADAPT  " + r["label"]
         for r in b_nokg:
-            r["label"] = "No-KG     " + r["label"]
+            r["label"] = "New-KG    " + r["label"]
         _print_table(b_kg + b_nokg,
                      "Exp B | scene 69 | breakfast → movie_and_snack_night")
         print(f"\n  KG-ADAPT : Task1 rooms={b_kg[0]['rooms_visited']}  "
               f"Task2 rooms={b_kg[1]['rooms_visited']}  "
               f"Task2 D-steps={b_kg[1]['n_d']}")
-        print(f"  No-KG    : Task1 rooms={b_nokg[0]['rooms_visited']}  "
+        print(f"  New-KG   : Task1 rooms={b_nokg[0]['rooms_visited']}  "
               f"Task2 rooms={b_nokg[1]['rooms_visited']}  "
               f"Task2 D-steps={b_nokg[1]['n_d']}  (no learning)")
 
@@ -1214,12 +1232,12 @@ def main() -> None:
             for r in b3_kg:
                 r["label"] = "KG-ADAPT  " + r["label"]
             for r in b3_nokg:
-                r["label"] = "No-KG     " + r["label"]
+                r["label"] = "New-KG    " + r["label"]
             _print_table(b3_kg + b3_nokg, "Exp B (3-task) | scene 69")
         else:
             print("  (prepare_bath data not found, skipping)")
 
-    # ── Experiment C: 3-task chain, KG-ADAPT vs EPoG-LLM ───────────────────
+    # ── Experiment C: task chain, KG-ADAPT vs EPoG-LLM (legacy comparison) ──
     if run_exp in ("all", "c"):
         print("\n\n── Experiment C: Cross-task persistence (KG-ADAPT vs EPoG-LLM) ──")
         valid_tasks = [
