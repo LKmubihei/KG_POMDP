@@ -1386,14 +1386,12 @@ def main() -> None:
     except ImportError:
         _has_np = False
 
-    # Stable method→int mapping (alphabetical order, process-independent)
-    _method_idx = {m: i for i, m in enumerate(sorted(set(methods)))}
-
     for seed in seeds:
         for scene_id in scene_ids:
             for method in methods:
-                # Reset RNG per (seed, scene, method) — stable across Python processes
-                _rng_seed = seed * 100003 + scene_id * 997 + _method_idx[method] * 31
+                # Reset RNG per (seed, scene) so all methods for the same
+                # scene/seed pair face identical stochasticity.
+                _rng_seed = seed * 100003 + scene_id * 997
                 _random.seed(_rng_seed)
                 if _has_np:
                     try:
